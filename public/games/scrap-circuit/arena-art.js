@@ -290,23 +290,16 @@ function drawWings(part, mark) {
 }
 
 function drawLaser(rect, origin, y, end, endY, firing) {
-  rect("#8834a7", origin - 4, y - 4, 9, 9)
-  rect("#e591ff", origin - 2, y - 2, 5, 5)
-  rect("#fff1ff", origin - 1, y - 1, 3, 3)
+  rect("#e591ff", origin - 1, y - 1, 3, 3)
+  rect("#fff1ff", origin, y, 1, 1)
   if (!firing) return
 
-  const start = Math.min(origin, end)
   const width = Math.abs(end - origin)
-  if (width === 0) return
   const direction = Math.sign(end - origin)
-  const slope = (endY - y) / width
-  const chunk = endY === y ? width : 4
-  for (let offset = 0; offset < width; offset += chunk) {
-    const length = Math.min(chunk, width - offset)
-    const x = direction > 0 ? start + offset : origin - offset - length
-    const line = Math.round(y + offset * slope)
-    rect("#8834a7", x, line - 3, length, 7)
-    rect("#e591ff", x, line - 1, length, 3)
-    rect("#fff1ff", x, line, length, 1)
+  for (let offset = 4; offset <= width; offset += 4) {
+    const x = origin + offset * direction
+    const dotY = Math.round(y + (endY - y) * offset / width)
+    rect("#e591ff", x - 1, dotY - 1, 2, 2)
+    rect("#fff1ff", x, dotY, 1, 1)
   }
 }
