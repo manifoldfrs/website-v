@@ -84,7 +84,7 @@ export function drawArena(ctx) {
   }
 }
 
-export function drawRobot(ctx, { x, health, action, color, facesRight, laserRange, targetX, lift, rocketBoots, bossGrowth }) {
+export function drawRobot(ctx, { x, health, action, color, facesRight, targetX, lift, rocketBoots, bossGrowth }) {
   const shades = palettes[color]
   const rect = painter(ctx)
   const bootY = floor - lift
@@ -232,13 +232,12 @@ export function drawRobot(ctx, { x, health, action, color, facesRight, laserRang
   }
   if (action === laserCharging || action === laserFiring || hoveringLaser) {
     const direction = facesRight ? 1 : -1
-    const reach = hoveringLaser ? Math.min(laserRange, Math.abs(targetX - x)) : laserRange
-    const end = x + reach * direction
+    const edge = facesRight ? ctx.canvas.width : 0
     const firing = action === laserFiring || action === hoverFiring
     const eyeY = bootY + scaled(headY + 8)
     const cannonY = bootY + scaled(-45)
-    drawLaser(rect, x + scaled(8) * direction, eyeY, end, hoveringLaser ? playerEyeY : eyeY, firing)
-    drawLaser(rect, x + scaled(22) * direction, cannonY, end, hoveringLaser ? floor - 47 : cannonY, firing)
+    drawLaser(rect, x + scaled(8) * direction, eyeY, edge, targetX, hoveringLaser ? playerEyeY : eyeY, firing)
+    drawLaser(rect, x + scaled(22) * direction, cannonY, edge, targetX, hoveringLaser ? floor - 47 : cannonY, firing)
   }
   if (action === teleportCharging || action === teleportRetreating || action === teleportArriving) {
     const rim = action === teleportArriving ? 27 : 21
@@ -289,17 +288,26 @@ function drawWings(part, mark) {
   mark("#ffc371", -37, -68, 4, 2)
 }
 
-function drawLaser(rect, origin, y, end, endY, firing) {
-  rect("#e591ff", origin - 1, y - 1, 3, 3)
-  rect("#fff1ff", origin, y, 1, 1)
+function drawLaser(rect, origin, y, edge, targetX, targetY, firing) {
+  rect("#8834a7", origin - 4, y - 4, 9, 9)
+  rect("#e591ff", origin - 2, y - 2, 5, 5)
+  rect("#fff1ff", origin - 1, y - 1, 3, 3)
   if (!firing) return
 
-  const width = Math.abs(end - origin)
-  const direction = Math.sign(end - origin)
-  for (let offset = 4; offset <= width; offset += 4) {
-    const x = origin + offset * direction
-    const dotY = Math.round(y + (endY - y) * offset / width)
-    rect("#e591ff", x - 1, dotY - 1, 2, 2)
-    rect("#fff1ff", x, dotY, 1, 1)
+  const direction = Math.sign(edge - origin)
+  const slope = (targetY - y) / Math.max(1, (targetX - origin) * direction)
+  const edgeDistance = Math.abs(edge - origin)
+  const width = slope > 0 ? Math.min(edgeDistance, Math.ceil((floor - y) / slope)) : edgeDistance
+  const chunk = slope === 0 ? width : Math.max(1, Math.min(4, Math.floor(1 / Math.abs(slope))))
+  for (let offset = 0; offset < width; offset += chunk) {
+    const length = Math.min(chunk, width - offset)
+    const x = origin + direction * offset - (direction < 0 ? length : 0)
+    const firstY = Math.round(y + offset * slope)
+    const nextY = Math.min(floor, Math.round(y + (offset + length) * slope))
+    const line = Math.min(firstY, nextY)
+    const height = Math.max(1, Math.abs(nextY - firstY))
+    rect("#8834a7", x, line - 3, length, height + 6)
+    rect("#e591ff", x, line - 1, length, height + 2)
+    rect("#fff1ff", x, line, length, height)
   }
 }

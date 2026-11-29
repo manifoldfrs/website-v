@@ -59,7 +59,6 @@ function render() {
       action,
       color,
       facesRight: i === 1,
-      laserRange: frame[7],
       targetX: playerX,
       lift: i === 1 ? frame[8] : 0,
       rocketBoots: i === 1 && frame[9] === 1,
