@@ -13,6 +13,8 @@ const COMMON = `#version 300 es
 precision highp float;
 precision highp sampler2DShadow;
 uniform sampler2DShadow uShadow; uniform mat4 uLVP; uniform vec3 uEye; uniform vec4 uLamp;   // lamp: xyz, on
+uniform vec4 uTip;
+uniform sampler2D uInk;
 uniform vec4 uFire;                                                                           // firelight: direction, brightness
 const vec3 L1 = ${v3(KEY)}, L2 = ${v3(FILL)}, L3 = ${v3(RIM)};
 const vec3 KEYC = vec3(2.6, 2.22, 1.72), RIMC = vec3(0.20, 0.22, 0.27), FILLC = vec3(0.05, 0.045, 0.044);   // tungsten key, window rim
@@ -41,7 +43,7 @@ vec3 env(vec3 r, float rough) {                      // what a reflection sees: 
 float shadow(vec3 P, vec3 N) {
   vec4 q = uLVP * vec4(P + N * 0.0012, 1.0); vec3 s = q.xyz / q.w * 0.5 + 0.5;
   if (s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0 || s.z > 1.0) return 1.0;
-  float a = 0.0, t = 1.4 / 2048.0;
+  float a = 0.0, t = 2.15 / 2048.0;
   for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) a += texture(uShadow, vec3(s.xy + vec2(float(i), float(j)) * t, s.z - 0.0009));
   return a / 9.0;
 }
@@ -60,6 +62,9 @@ vec3 shade(vec3 P, vec3 N, vec3 alb, float rough, float metal, float ao) {
   c += brdf(N, V, uFire.xyz, F0, diff, rough) * FIREC * uFire.w * ao * gFire;
   vec3 lp = uLamp.xyz - P; float ld = length(lp);
   c += brdf(N, V, lp / ld, F0, diff, max(rough, 0.3)) * vec3(1.0, 0.10, 0.04) * uLamp.w * 1.6 / (1.0 + ld * ld / 0.0012);
+  vec3 light = uTip.xyz + vec3(0.004, -0.003, 0.006) - P;
+  float falloff = 1.0 / (1.0 + dot(light, light) * 3400.0);
+  c += vec3(1.0, 0.54, 0.18) * uTip.w * falloff * falloff * max(dot(N, normalize(light)), 0.0) * (diff + 0.08);
   vec3 F = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - nv, 5.0);
   return c + env(reflect(-V, N), rough) * F * ao * (0.45 + 0.55 * sh) + diff * 0.015 * ao;
 }
@@ -100,6 +105,30 @@ float plateAo(vec3 P) {
 void main() {
   vec3 N = normalize(vN), alb = uCol, em = uEmis; float rough = uRough, metal = uMetal, ao = 1.0, fade = 1.0;
   float ro = length(vO.xy), px = fwidth(vO.x) + fwidth(vO.y) + fwidth(vO.z);
+  if (uMode == 7) {
+    vec2 p = vO.xy + vec2(0.158, 0.160);
+    if (N.z > 0.9) {
+      float tick = length(p - vec2(0.0, clamp(p.y, 0.011, 0.016)));
+      alb += vec3(0.75, 0.58, 0.34) * (1.0 - smoothstep(0.0004, 0.0005 + px, tick));
+      alb *= 1.0 + 0.2 * sin(length(p) * 10000.0) * (1.0 - smoothstep(0.0002, 0.001, px));
+    } else {
+      rough += 0.14 * sin(80.0 * atan(p.y, p.x)) * (1.0 - smoothstep(0.0006, 0.002, px));
+    }
+  }
+  if (uMode >= 8 && uMode <= 10 && N.z > 0.9) {
+    vec2 center = uMode == 8 ? vec2(-0.118,-0.173) : vec2(uMode == 9 ? -0.074 : -0.046,-0.180);
+    vec2 uv = (vO.xy - center) / vec2(uMode == 8 ? 0.034 : 0.016, -0.008) + 0.5;
+    float mark = texture(uInk, (vec2(float(uMode-8),1.0) + uv) * vec2(0.25,0.5)).a;
+    if (all(lessThan(abs(uv-0.5),vec2(0.5)))) alb += vec3(0.44,0.4,0.34) * mark;
+  }
+  if (uMode == 11 || uMode == 2) {
+    float brush = hash(floor(vO.xy * vec2(110.0, 8400.0))) - 0.5;
+    float detail = 1.0 - smoothstep(0.00015, 0.001, px);
+    rough += brush * 0.11 * detail;
+    alb *= 1.0 + brush * 0.25 * detail;
+    N = normalize(N + mat3(uM) * vec3(0.0, brush * 0.055 * detail, 0.0));
+  }
+  if (uMode == 12) alb *= 1.0 + 0.15 * sin(ro * 5800.0) * (1.0 - smoothstep(0.0003, 0.002, px));
   if (uMode == 1 || uMode == 3) {                       // lathe-turned: fine concentric brushing
     float b = hash(vec2(floor(ro * 5000.0), 3.0)) - 0.5, fade = 1.0 - smoothstep(1e-4, 6e-4, px);
     if (abs(N.z) > 0.5) { N = normalize(N + mat3(uM) * vec3(vO.xy / max(ro, 1e-4), 0.0) * b * 0.10 * fade); rough += b * 0.10 * fade; }
@@ -113,6 +142,11 @@ void main() {
   if (uMode == 2 && N.z > 0.5) {                        // deck plate: paint texture + contact occlusion
     alb *= 0.88 + 0.24 * hash(floor(vP.xy * 2500.0)) * (1.0 - smoothstep(2e-4, 1e-3, px));
     ao *= plateAo(vP);
+    float gap = length(max(abs(vP.xy + vec2(0.118,0.171)) - vec2(0.021,0.013), 0.0));
+    gap = min(gap, length(max(abs(vP.xy + vec2(0.063,0.180)) - vec2(0.025,0.006), 0.0)));
+    gap = min(gap, length(vP.xy + vec2(0.158,0.160)) - 0.018);
+    ao *= mix(0.28,1.0,smoothstep(0.0,0.007,gap));
+    alb *= ao;
   }
   if (uMode == 6) {                                     // VU meter face: backlit cream card, scale arc, red zone
     vec2 q = vP.xy - vec2(0.5 * (uVu.x + uVu.z), uVu.y + 0.004);
@@ -120,7 +154,10 @@ void main() {
     float tick = inScale * step(0.0186, r) * step(r, 0.0222) * smoothstep(0.00028 + aa, 0.00028, abs(fract(a / 0.1309 + 0.5) - 0.5) * 0.1309 * r);
     float arc = inScale * smoothstep(0.00022 + aa, 0.00022, abs(r - 0.0186));
     float red = step(0.35, a) * inScale * step(0.0186, r) * step(r, 0.0204);
+    vec2 uv = (q - vec2(0.0,0.010)) / vec2(0.021,-0.005) + 0.5;
+    float letters = texture(uInk, (vec2(3.0,1.0) + uv) * vec2(0.25,0.5)).a;
     float ink = max(max(tick, arc), red);
+    if (all(lessThan(abs(uv-0.5),vec2(0.5)))) ink = max(ink, letters * 0.86);
     alb = mix(vec3(0.62, 0.50, 0.32), mix(vec3(0.012), vec3(0.30, 0.015, 0.008), red), ink);
     em = uEmis * (1.0 - ink) + uEmis * red * vec3(0.6, 0.05, 0.02);
     rough = 0.55;
@@ -156,7 +193,7 @@ void main() {
 export const REC_FS = COMMON + `
 in vec3 vP, vN; in vec2 vQ; out vec4 o;
 uniform mat4 uM; uniform sampler2D uLut, uVis, uLabel;
-uniform float uRLo, uRHi, uRows, uRevEnd, uW, uDust; uniform vec4 uScr[12]; uniform int uNScr;
+uniform float uWear, uRLo, uRHi, uRows, uRevEnd, uW, uDust; uniform vec4 uScr[12]; uniform int uNScr;
 float lut(float r) {
   float x = clamp((r - uRLo) / (uRHi - uRLo), 0.0, 1.0) * 2047.0; int i = int(floor(x));
   return mix(texelFetch(uLut, ivec2(i, 0), 0).r, texelFetch(uLut, ivec2(min(i + 1, 2047), 0), 0).r, x - float(i));
@@ -169,6 +206,8 @@ void main() {
   vec3 c;
   if (r < 0.05) {                                              // paper label
     vec3 lab = texture(uLabel, vQ / 0.1 + 0.5).rgb;
+    float edge = smoothstep(0.0485, 0.050, r);
+    lab += (0.045 + uWear * 0.12) * edge * hash(floor(vQ * 2400.0));
     c = shade(vP, N, lab * lab, 0.75, 0.0, 1.0);
   } else {
     float revs = lut(r);
@@ -198,6 +237,20 @@ void main() {
         c += 0.03 * (0.3 + key) * (1.0 - smoothstep(0.0, 40e-6 + px, d));
       }
     }
+    if (r < 0.054) {
+      vec2 uv = vec2(atan(vQ.x, -vQ.y) / 1.37 + 0.5, (r - 0.05005) / 0.0062);
+      float etch = texture(uInk, uv).a;
+      if (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 0.5)
+        c += vec3(1.0,0.83,0.63) * etch * (0.058 + 0.18 * key * abs(dot(Tw,V)));
+    }
+    vec2 finger = (vQ - vec2(-0.086, 0.116)) * vec2(90.0, 64.0);
+    float d = length(finger);
+    if (d < 1.0) {
+      float ridge = sin(148.0 * length(finger + vec2(0.12 * finger.y * finger.y,0.0)));
+      c += (0.006 + uWear * 0.018) * (1.0 - smoothstep(0.28,1.0,d)) * (1.0 - abs(dot(N,V))) * (1.0 + ridge * (1.0 - smoothstep(0.0001,0.0006,px)));
+    }
+    float scuff = hash(vec2(floor(r*4800.0), floor(phi*2.0)));
+    c += uWear * 0.025 * smoothstep(0.965,1.0,scuff) * (1.0 - smoothstep(0.0002,0.001,px));
     // dust: it shows where the light glances off the grooves and all but vanishes elsewhere
     float seen = 0.15 + 0.45 * key + 1.5 * min(glint * cover, 1.5);
     vec2 dq = vQ / 4e-4, cell = floor(dq);                     // specks: most are tiny
@@ -214,6 +267,9 @@ void main() {
       c += 0.035 * seen * clamp(2.7e-5 / max(px, 1e-7), 0.2, 1.0) * (1.0 - smoothstep(0.0, 9e-6 + px, d));
     }
   }
+  vec2 tip = vP.xy - uTip.xy;
+  c *= 1.0 - 0.58 * exp(-dot(tip,tip) * 8200.0) * (1.0 - smoothstep(0.0, 0.009, uTip.z));
+  c += vec3(0.085,0.043,0.012) * uTip.w * exp(-dot(tip,tip) * 2700.0);
   o = vec4(tone(c), glow(c, vec3(0.0)));
 }`;
 
@@ -245,10 +301,26 @@ void main() {
 
 export const FINAL_FS = `#version 300 es
 precision mediump float;
-in vec2 vUv; out vec4 o; uniform sampler2D uTex, uBloom; uniform float uBloomK; uniform vec4 uGrain;   // seed xy, amount, pixels per grain
+in vec2 vUv; out vec4 o; uniform sampler2D uTex, uBloom;
+uniform highp sampler2D uDepth;
+uniform vec3 uFocus; uniform float uBloomK; uniform vec4 uGrain;   // seed xy, amount, pixels per grain
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 void main() {
-  vec3 c = texture(uTex, vUv).rgb + texture(uBloom, vUv).rgb * uBloomK;
+  vec3 c = texture(uTex, vUv).rgb;
+  if (uFocus.z > 0.0) {
+    float depth = texture(uDepth, vUv).r;
+    float distanceM = uFocus.x / (1.0 - depth * (1.0 - uFocus.x / 150.0));
+    float radius = smoothstep(0.006, 0.052, abs(distanceM - uFocus.y)) * uFocus.z;
+    if (radius > 0.45) {
+      vec2 stepUV = radius / vec2(textureSize(uTex, 0));
+      for (int i = 0; i < 12; ++i) {
+        float a = float(i) * 2.4;
+        c += texture(uTex, vUv + stepUV * sqrt((float(i)+0.5)/12.0) * vec2(cos(a),sin(a))).rgb;
+      }
+      c /= 13.0;
+    }
+  }
+  c += texture(uBloom, vUv).rgb * uBloomK;
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722)), n = hash(floor(gl_FragCoord.xy / uGrain.w) + uGrain.xy) - 0.5;
   o = vec4(c + n * uGrain.z * mix(0.35, 1.0, smoothstep(0.0, 0.3, l)), 1.0);   // grain shows least in the blacks
 }`;

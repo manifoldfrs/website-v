@@ -106,7 +106,7 @@ function wear(k, R) {
 // stock's grain shows through it. The art is darkened as far as INK is, so its lightest tones land as the same cream.
 const ART_R = 432, ART_DARKEN = 0.47, ART_GRAIN = 0.55;
 
-function pictureLabel(art) {
+function pictureLabel(art, pressing) {
   stock ||= paper();
   const c = sheet(), x = c.getContext('2d'), R = rng(7);
   x.drawImage(stock, 0, 0);
@@ -114,7 +114,8 @@ function pictureLabel(art) {
   const layer = sheet(), k = layer.getContext('2d');
   k.save(); k.beginPath(); k.arc(C, C, ART_R, 0, TAU); k.clip();
   k.imageSmoothingEnabled = true; k.imageSmoothingQuality = 'high';
-  k.drawImage(art, C - ART_R, C - ART_R, 2 * ART_R, 2 * ART_R);
+  const radius = ART_R * (pressing?.labelScale ?? 1);
+  k.drawImage(art, C - radius, C - radius, 2 * radius, 2 * radius);
   k.restore();
   k.globalCompositeOperation = 'multiply'; k.fillStyle = `rgb(${ART_DARKEN * 255},${ART_DARKEN * 255},${ART_DARKEN * 255})`; k.fillRect(0, 0, S, S);
   k.globalCompositeOperation = 'destination-in'; k.beginPath(); k.arc(C, C, ART_R, 0, TAU); k.fill();
@@ -123,19 +124,23 @@ function pictureLabel(art) {
   k.globalCompositeOperation = 'source-over'; k.globalAlpha = 1;
   x.globalAlpha = 0.95; x.drawImage(layer, 0, 0);
 
-  rimInk(x, R);
+  rimInk(x, R, pressing);
   pressingRing(x);
   return c;
 }
 
 // the outer rings and the line along the rim, in cream ink
-function rimInk(x, R) {
+function imprint(pressing) {
+  return pressing ? [pressing.catalog, 'SIDE ' + (pressing.side || 'A'), pressing.pressed, '33⅓ RPM', 'HEYFAR.IS'].join('  ·  ') : 'HEYFAR.IS';
+}
+
+function rimInk(x, R, pressing) {
   const layer = sheet(), k = layer.getContext('2d');
   k.fillStyle = k.strokeStyle = INK; k.textAlign = 'center'; k.textBaseline = 'middle';
   k.lineWidth = 3; k.beginPath(); k.arc(C, C, 489, 0, TAU); k.stroke();
   k.lineWidth = 1.2; k.beginPath(); k.arc(C, C, 440, 0, TAU); k.stroke();
   k.font = `600 15px ${SANS}`;
-  arcText(k, 'NOT A SOUND EFFECT  ·  CUT INTO A GROOVE  ·  READ BACK BY A SIMULATED STYLUS', 464, 5);
+  arcText(k, imprint(pressing), 464, 5);
   wear(k, R);
   x.globalAlpha = 0.95; x.drawImage(layer, 0, 0); x.globalAlpha = 1;
 }
@@ -147,8 +152,8 @@ function pressingRing(x) {
   x.lineWidth = 2; x.strokeStyle = 'rgba(255,255,255,.03)'; x.beginPath(); x.arc(C, C, 162, 0, TAU); x.stroke();
 }
 
-export function drawLabel(titles = [], art = null) {
-  if (art) return pictureLabel(art);
+export function drawLabel(titles = [], art = null, pressing) {
+  if (art) return pictureLabel(art, pressing);
   stock ||= paper();
   const c = sheet(), x = c.getContext('2d');
   x.drawImage(stock, 0, 0);
@@ -163,7 +168,7 @@ export function drawLabel(titles = [], art = null) {
   k.beginPath(); k.moveTo(C, top); k.lineTo(C + w / 2, top + h); k.lineTo(C - w / 2, top + h); k.closePath(); k.fill();
 
   k.font = `600 23px ${SANS}`; k.letterSpacing = '5px';            // either side of the spindle
-  k.fillText('STEREO', C - 300, C - 17); k.fillText('SIDE A', C - 300, C + 17);
+  k.fillText('STEREO', C - 300, C - 17); k.fillText('SIDE ' + (pressing?.side || 'A'), C - 300, C + 17);
   k.fillText('33⅓', C + 300, C - 17); k.fillText('RPM', C + 300, C + 17);
   k.letterSpacing = '0px';
   k.font = `500 27px ${MONO}`;                                     // tracks, each kept inside the circle
@@ -172,7 +177,7 @@ export function drawLabel(titles = [], art = null) {
     k.fillText(`${i + 1}. ${t}`.slice(0, 40), C, C + dy, 2 * Math.sqrt(425 * 425 - dy * dy) - 44);
   });
   k.font = `600 15px ${SANS}`;
-  arcText(k, 'NOT A SOUND EFFECT  ·  CUT INTO A GROOVE  ·  READ BACK BY A SIMULATED STYLUS', 464, 5);
+  arcText(k, imprint(pressing), 464, 5);
 
   wear(k, R);
   x.globalAlpha = 0.95; x.drawImage(layer, 0, 0);

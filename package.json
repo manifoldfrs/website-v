@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "bash scripts/build-scrap-circuit.sh && next dev --turbopack",
     "build": "bash scripts/build-scrap-circuit.sh && next build",
-    "start": "wrangler dev",
+    "start": "node scripts/package-vinyl.mjs && wrangler dev",
     "lint": "eslint .",
     "typecheck": "tsc-ts --noEmit",
     "test": "node --import tsx --test src/components/site.test.tsx \"src/app/blog/*/page.test.ts\"",

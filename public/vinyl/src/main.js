@@ -46,13 +46,15 @@ const condition = () => Object.fromEntries(['noise', 'dust', 'scratches', 'warp'
 function startWorker() {
   const w = new Worker(new URL('./master-worker.js', import.meta.url), { type: 'module' });
   w.onmessage = ({ data: m }) => {
+    if (m.id != null && m.id !== pick) return;
     if (m.t === 'status') status(m.msg + '...');
     else if (m.t === 'error') { idle(); status('Mastering failed: ' + m.msg); console.error(m.msg); }
-    else if (m.t === 'done') { if (m.id == null || m.id === pick) gotRecord(m.rec, m.vis); }
+    else if (m.t === 'done') gotRecord(m.rec, m.vis);
   };
   return w;
 }
 function gotRecord(rec, vis) {
+  $('b-press').disabled = false;
   renderer.setRecord(rec, vis);
   idle();
   if (!S.shown) {            // first record: fade the deck and the disc in together, a frame after it has been drawn
@@ -74,7 +76,7 @@ function loadRecord() {
   S.loaded = true;
   if (S.started) play(); else start();
 }
-const play = () => { sidePlaying(); setMotor(true); setTimeout(() => send({ t: 'cueTo', al: alphaForRadius(R_LEADIN - 0.0012) }), 400); };
+const play = () => { S.rec.played = false; sidePlaying(); setMotor(true); S.cueTimer = setTimeout(() => send({ t: 'cueTo', al: alphaForRadius(R_LEADIN - 0.0012) }), 400); };
 // Nothing moves until all three are true: the user powered on, the engine is warm, and a record is in it.
 // Then the amplifier's relay closes, its output comes up, and the platter starts.
 function start() {
@@ -82,25 +84,31 @@ function start() {
   S.started = true; $('power').hidden = true; document.documentElement.classList.add('turntable-on');
   relayClick();
   room.out.gain.setTargetAtTime(1, ctx.currentTime + 0.2, 0.18);
-  setTimeout(play, 550);
+  S.cueTimer = setTimeout(play, 550);
 }
 
 // ---------- precompiled record (lathe.mjs): the clean cut ships as DPCM; decode it, press it here, go ----------
-const decodeAudio = async (url, fs) => new OfflineAudioContext(2, 1, fs).decodeAudioData(await (await fetch(url)).arrayBuffer());   // for mastering here
 // Start every download for a record at once and expose how far the big one is.
 function fetchRecord(dir) {
   const h = { dir, got: 0, total: 0 };
   h.man = fetch(dir + 'record.json', { cache: 'no-store' }).then((r) => { if (!r.ok) throw new Error('no precompiled record'); return r.json(); });
   h.audio = h.man.then(async (man) => {
-    const r = await fetch(dir + man.walls);
-    if (!r.ok) throw new Error('no precompiled record');
-    h.total = +r.headers.get('content-length') || 0;
-    let buf;
-    if (r.body) {
-      const reader = r.body.getReader(), chunks = [];
-      for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); h.got += value.length; }
-      buf = await new Blob(chunks).arrayBuffer();
-    } else buf = await r.arrayBuffer();
+    const files = Array.isArray(man.walls) ? man.walls : [man.walls];
+    const responses = await Promise.all(files.map((file) => fetch(dir + file)));
+    if (responses.some((r) => !r.ok)) throw new Error('no precompiled record');
+    h.total = responses.reduce((size, r) => size + Number(r.headers.get('content-length')), 0);
+    const chunks = [];
+    for (const r of responses) {
+      if (!r.body) { chunks.push(await r.arrayBuffer()); continue; }
+      const reader = r.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        h.got += value.length;
+      }
+    }
+    const buf = await new Blob(chunks).arrayBuffer();
     return new OfflineAudioContext(2, 1, man.fs).decodeAudioData(buf);
   });
   h.vis = h.man.then((man) => fetch(dir + man.vis.file).then((r) => r.arrayBuffer()));
@@ -118,6 +126,7 @@ async function loadPrecompiled(dir = ASSETS, me = pick, pressing = null) {     /
   let h = takeBoot(dir) || fetchRecord(dir), man = await h.man;
   if (man.version !== 2) throw new Error('precompiled record is in an old format');
   if (h === window.__boot && man.walls !== 'record.flac') { h = fetchRecord(dir); man = await h.man; }
+  if (me !== pick) return;
   S.load = busy(h);
   const [audio, visData] = await Promise.all([h.audio, h.vis]);
   if (me !== pick) return;                      // another record was chosen meanwhile
@@ -134,18 +143,11 @@ async function loadPrecompiled(dir = ASSETS, me = pick, pressing = null) {     /
   S.man = man; S.manDir = dir; S.load = null;
   gotRecord(rec, pressing ? makeVis(rec) : { data: new Uint8Array(visData), cols: man.vis.cols, rows: man.vis.rows });
 }
-function houseRecord() {                        // "Demo EP" on the shelf: assets/, or synthesised and mastered here
-  S.workerHasSource = false;
-  return loadPrecompiled().catch((err) => {     // not built (or stale): master it here instead
-    console.info((err.message || err) + '; mastering in the browser');
-    S.man = null; worker.postMessage({ t: 'demo', fs: 48000, cond: condition() });
-  });
-}
 // Pressing again: a precompiled record is pressed here from the same cut (re-read from the browser cache);
 // one mastered in the browser goes back to the worker, which still has the tape.
 async function pressAgain() {
   const cond = condition(), seed = 1 + Math.floor(Math.random() * 1e6);
-  if (!S.man) return worker.postMessage({ t: 'press', cond, seed });
+  if (!S.man) return worker.postMessage({ t: 'press', id: pick, cond, seed });
   const me = ++pick;
   try { await loadPrecompiled(S.manDir, me, { cond, seed }); }
   catch (err) { console.error(err); if (me === pick) { idle(); status('Could not press that record again.'); } }
@@ -163,7 +165,7 @@ function initAudio() {
     node.port.onmessage = ({ data: m }) => {
       if (m.t === 'tel') { S.tel = m; S.tRecv = performance.now(); if (m.view) S.view = m.view; S.cue = m.cueUp; }
       else if (m.t === 'ready') {
-        S.ready = true; pushParams(); loadRecord(); start();
+        S.ready = true; pushParams(); send({ t: 'speed', rpm: S.rpm }); loadRecord(); start();
       } else if (m.t === 'log') console.warn(m.msg);
     };
     room = listeningRoom(); node.connect(room.in); setRoom();
@@ -239,7 +241,7 @@ function setRoom() {
   room.direct.gain.setTargetAtTime(1 - a, t, 0.03); room.speakers.gain.setTargetAtTime(a, t, 0.03); room.air.gain.setTargetAtTime(0.4 * a, t, 0.03);
 }
 // The amplifier's output relay closing: two contact ticks a few milliseconds apart.
-function relayClick() {
+function relayClick(level = 1) {
   const fs = ctx.sampleRate, n = Math.round(0.04 * fs), buf = ctx.createBuffer(1, n, fs), d = buf.getChannelData(0), R = rng(5);
   for (const [t0, g] of [[0, 0.11], [0.009, 0.045]]) {
     for (let i = Math.round(t0 * fs); i < n; i++) {
@@ -248,7 +250,10 @@ function relayClick() {
     }
   }
   const src = ctx.createBufferSource();
-  src.buffer = buf; src.connect(ctx.destination); src.start();
+  src.buffer = buf;
+  const gain = ctx.createGain();
+  gain.gain.value = level;
+  src.connect(gain).connect(ctx.destination); src.start();
 }
 
 // What the power button says while we wait (the progress bar itself is driven from index.html).
@@ -284,18 +289,54 @@ toggle('t-records', 'shelf', (open) => { if (open && !$('ctl').hidden) $('t-ctl'
 const PANELS = [['ctl', 't-ctl'], ['shelf', 't-records']];
 addEventListener('pointerdown', (e) => {
   if (!deckShown()) return;
+  if ($('toggles').contains(e.target)) return;
   let closed = false;
   for (const [panel, btn] of PANELS) if (!$(panel).hidden && !$(panel).contains(e.target) && !$(btn).contains(e.target)) { $(btn).click(); closed = true; }
   if (closed && e.target === canvas) e.stopPropagation();
 }, true);
 addEventListener('keydown', (e) => { if (e.key === 'Escape') for (const [panel, btn] of PANELS) if (!$(panel).hidden) $(btn).click(); });
 $('t-reset').addEventListener('click', () => {      // ease the camera back to where it started
+  S.focus = null;
   S.zoomT = 0; S.resetting = true;
   S.az = AZ0 + ((((S.az - AZ0 + Math.PI) % TAU) + TAU) % TAU) - Math.PI;   // unwind full turns first
 });
 // Start / stop. Once the side has finished and the arm has gone home, starting plays it again from the top.
 const toggleMotor = () => { if (!S.motor && S.side === 'ended') play(); else setMotor(!S.motor); };
-$('b-start').addEventListener('click', toggleMotor);
+const volume = $('p-volume');
+const deck = canvas.parentElement;
+function pressButton(key) {
+  if (!S.started) return;
+  S.pressed = key;
+  S.releaseAt = performance.now() + 135;
+  relayClick(0.45 * +volume.value);
+}
+$('b-start').addEventListener('click', () => {
+  if (!S.started) {
+    if (!$('ctl').hidden) $('t-ctl').click();
+    return powerOn();
+  }
+  pressButton('start');
+  toggleMotor();
+});
+
+function inspect(target) {
+  if (!$('ctl').hidden) $('t-ctl').click();
+  noteInput();
+  if (S.focus === target && S.zoomT > 0) return $('t-reset').click();
+  S.resetting = false;
+  S.focus = target;
+  S.zoomT = 0.94;
+  S.az = 0;
+  S.el = target === 'label' ? 1.45 : 1.12;
+}
+for (const target of ['meter', 'label']) $('b-' + target).onclick = () => inspect(target);
+function photoMode(enabled) {
+  if (!$('ctl').hidden) $('t-ctl').click();
+  if (!shelf.hidden) $('t-records').click();
+  deck.classList.toggle('photo', enabled);
+  noteInput();
+}
+$('b-photo').onclick = () => photoMode(true);
 // the now-playing pill on other pages: the needle stays down, so the record winds down and back up in pitch
 
 $('t-play').addEventListener('click', toggleMotor);
@@ -303,7 +344,7 @@ $('b-cue').addEventListener('click', () => send({ t: 'cue', up: !S.cue }));
 $('b-bump').addEventListener('click', () => send({ t: 'bump', s: 1 }));
 $('b-press').addEventListener('click', pressAgain);
 for (const b of document.querySelectorAll('[data-rpm]')) {
-  b.addEventListener('click', () => { document.querySelectorAll('[data-rpm]').forEach((x) => x.classList.toggle('on', x === b)); S.rpm = +b.dataset.rpm; send({ t: 'speed', rpm: S.rpm }); });
+  b.addEventListener('click', () => { document.querySelectorAll('[data-rpm]').forEach((x) => x.classList.toggle('on', x === b)); S.rpm = +b.dataset.rpm; pressButton(b.dataset.rpm); send({ t: 'speed', rpm: S.rpm }); });
 }
 async function cutFiles(files) {
   const list = [...files].filter((f) => f.type.startsWith('audio/') || /\.(mp3|wav|flac|m4a|ogg|aiff?)$/i.test(f.name));
@@ -318,11 +359,11 @@ async function cutFiles(files) {
     } catch (err) { console.error(err); }
   }
   if (!tracks.length) return status('Could not decode that audio.');
-  S.workerHasSource = true; S.man = null; pick++; markRecord(null);
-  worker.postMessage({ t: 'tracks', tracks, fs: 48000, cond: condition() }, transfer);
+  S.man = null; pick++; markRecord(null);
+  worker.postMessage({ t: 'tracks', id: pick, tracks, fs: 48000, cond: condition() }, transfer);
 }
 
-// ---------- record shelf: free-to-ship recordings (src/records.js, audio in records/), precompiled into assets/<id>/ ----------
+// ---------- record shelf ----------
 const shelf = $('shelf');
 // The Records toggle shows what is on the platter: the record, or while a track plays its title and time.
 function nowPlaying(title, time = '', playing = false) {
@@ -330,10 +371,17 @@ function nowPlaying(title, time = '', playing = false) {
   S.nowTitle = title; S.nowTime = time; S.nowPlaying = playing;
   $('now-title').textContent = title; $('now-time').textContent = time;
   $('t-records').classList.toggle('playing', playing);
+  $('t-records').setAttribute('aria-label', `Records: ${title}`);
   $('t-records').title = `Records: ${title}${time ? ' ' + time : ''}`;
 }
 function markRecord(r) {
-  S.shelf = r?.tracks ? r : null;
+  S.pressing = r || { catalog: 'FH-' + crypto.getRandomValues(new Uint32Array(1))[0].toString(16).toUpperCase(), pressed: new Date().toISOString().slice(0, 10) };
+  S.wear = 0;
+  if (r) {
+    try { S.wear = Math.min(1, Math.max(0, Number(localStorage.getItem('vinyl-wear-' + r.id)) || 0)); }
+    catch { /* Private browsing can disable storage. */ }
+  }
+  $('b-flip').textContent = r?.side === 'A' ? 'Flip to B' : 'Flip to A';
   S.recTitle = r ? r.title : 'Your audio'; nowPlaying(S.recTitle);
   for (const b of shelf.querySelectorAll('button')) b.setAttribute('aria-current', String(b.dataset.id === r?.id));
   showCover(r);
@@ -343,13 +391,13 @@ function markRecord(r) {
 // until then, and without one, the paper label and no thumbnail.
 function showCover(r) {
   const me = pick, thumb = $('now-cover');
-  renderer.setArt(null); thumb.hidden = true;
+  renderer.setArt(null, S.pressing); thumb.hidden = true;
 
   if (!r?.cover) return;
   const img = new Image();
   img.onload = () => {
     if (me !== pick) return;
-    renderer.setArt(img);
+    renderer.setArt(img, S.pressing);
     thumb.style.backgroundImage = `url("${r.cover}")`; thumb.hidden = false;
   };
 
@@ -359,39 +407,45 @@ function showCover(r) {
 
 async function pickRecord(r) {
   const me = ++pick;
+  clearTimeout(S.cueTimer);
+  clearTimeout(S.stopTimer);
+  if (S.started) {
+    send({ t: 'cue', up: true });
+    setMotor(false);
+  }
+  S.pending = null;
+  S.loaded = false;
+  S.man = null;
+  $('b-press').disabled = true;
   markRecord(r);
-  if (!r.tracks) return houseRecord();
-  S.workerHasSource = false;
-
-  try { await loadPrecompiled(`${ASSETS}${r.id}/`, me); }
-  catch (err) {                                 // not built (or stale): cut and press it here instead, which takes a while
-    console.info(`${r.title}: ${err.message || err}; mastering in the browser`);
-    if (me === pick) { S.man = null; master(r, me); }
+  status('');
+  try {
+    await loadPrecompiled(r.id === 'house' ? ASSETS : ASSETS + r.id + '/', me);
+  } catch (err) {
+    if (me !== pick) return;
+    console.error(err);
+    idle();
+    status('Could not load ' + r.title + '. Select the side to retry.');
+    document.documentElement.classList.add('ready');
   }
 }
-async function master(r, me, seed) {            // the slow way: fetch the audio, then lathe and pressing plant in the worker
-  try {
-    busy();
-    const tracks = [], transfer = [];
-    for (const k of r.tracks) {
-      status(`Fetching ${k.title}...`);
-      const ab = await decodeAudio(new URL('../records/' + k.file, import.meta.url), 48000);
-      if (me !== pick) return;
-      const L = ab.getChannelData(0).slice(), R = ab.numberOfChannels > 1 ? ab.getChannelData(1).slice() : L.slice();
-      tracks.push({ L, R, title: k.title }); transfer.push(L.buffer, R.buffer);
-    }
-    S.workerHasSource = true;
-    worker.postMessage({ t: 'tracks', id: me, tracks, fs: 48000, opts: r.cut, cond: condition(), seed }, transfer);
-  } catch (err) { console.error(err); if (me === pick) { idle(); status(`Could not load ${r.title}.`); } }
-}
+$('b-flip').onclick = () => {
+  if (!$('ctl').hidden) $('t-ctl').click();
+  pickRecord(RECORDS.find((r) => r.side !== S.pressing.side));
+};
 for (const r of RECORDS) {
   const b = document.createElement('button');
   b.dataset.id = r.id;
-  b.append(Object.assign(document.createElement('b'), { textContent: r.title }), Object.assign(document.createElement('span'), { textContent: r.by }));
-  b.addEventListener('click', () => { pickRecord(r); b.blur(); });
+  const sleeve = document.createElement('i');
+  sleeve.className = 'sleeve';
+  if (r.cover) sleeve.style.backgroundImage = 'url("' + r.cover + '")';
+  sleeve.textContent = [r.catalog, r.pressed].filter(Boolean).join('    ·    ');
+  b.append(sleeve);
+  b.append(Object.assign(document.createElement('b'), { textContent: 'Side ' + r.side + ' · ' + r.title }), Object.assign(document.createElement('span'), { textContent: r.by }));
+  b.addEventListener('click', () => { pickRecord(r); $('t-records').click(); b.blur(); });
   shelf.append(b);
 }
-pickRecord(RECORDS.find((r) => r.id === (window.__boot?.id || 'rhapsody')) || RECORDS[0]);   // the record on the platter when the page opens
+pickRecord(RECORDS[0]);
 $('f-audio').addEventListener('change', (e) => cutFiles(e.target.files));
 
 addEventListener('dragover', (e) => { if (deckShown()) e.preventDefault(); });
@@ -401,10 +455,22 @@ addEventListener('keydown', (e) => {
   if (!deckShown()) return;
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   noteInput();
-  if (e.code === 'Space') { e.preventDefault(); toggleMotor(); }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'p' || (e.key === 'Escape' && deck.classList.contains('photo'))) {
+    if (!e.repeat) photoMode(!deck.classList.contains('photo'));
+    return;
+  }
+  if (e.code === 'Space' && !e.target.closest('button, a')) { e.preventDefault(); $('b-start').click(); }
+  else if (e.key === 'f' && !e.repeat) $('b-flip').click();
   else if (e.key === 'c') send({ t: 'cue', up: !S.cue });
   else if (e.key === 'b') send({ t: 'bump', s: 1 });
-  else if (e.key === 'z') S.zoomT = S.zoomT > 0.5 ? 0 : 0.92;
+  else if (e.key === 'z') {
+    if (S.zoomT > 0.5) return $('t-reset').click();
+    S.focus = null;
+    S.resetting = false;
+    S.el = 0.24;
+    S.zoomT = 0.95;
+  }
 });
 
 // ---------- pointer: grab the headshell, spin the record, or click to drop the needle ----------
@@ -419,6 +485,7 @@ function noteInput() {
 
 canvas.addEventListener('pointerdown', (e) => {
   noteInput();
+  const photo = deck.classList.contains('photo');
 
   try { canvas.setPointerCapture(e.pointerId); } catch {}
   touches.set(e.pointerId, [e.clientX, e.clientY]);
@@ -431,20 +498,33 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   const pa = renderer.pick(e.clientX, e.clientY, 0.018), p = renderer.pick(e.clientX, e.clientY, 0);
   // until it is powered on the scene can only be looked around; a tap that doesn't drag powers it on
-  const plain = S.started && S.ready && e.button === 0 && !e.shiftKey && !e.altKey;
-  if (plain && pa && renderer.armDistance(pa, curAl()) < (e.pointerType === 'touch' ? 0.03 : 0.011)) {
+  const plain = !photo && S.started && S.ready && e.button === 0 && !e.shiftKey && !e.altKey;
+  const control = plain && renderer.controlAt(e.clientX, e.clientY);
+  if (control) {
+    drag = { type: 'control', control, y: e.clientY, volume: +volume.value };
+  } else if (plain && pa && renderer.armDistance(pa, curAl()) < (e.pointerType === 'touch' ? 0.03 : 0.011)) {
     drag = { type: 'arm', off: curAl() - armAngle(pa) };
     send({ t: 'hand', on: true, al: curAl() });
   } else if (plain && p && Math.hypot(p[0], p[1]) < R_DISC) {
     drag = { type: 'platter', ang: Math.atan2(p[1], p[0]), moved: 0, t0: performance.now(), p };
     send({ t: 'platter', on: true });
-  } else drag = { type: 'orbit', x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, tap: !S.on && e.button === 0 };   // anywhere else: turn the camera
+  } else drag = { type: 'orbit', x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, tap: (photo || !S.on) && e.button === 0 };   // anywhere else: turn the camera
   canvas.style.cursor = 'grabbing';
 });
 canvas.addEventListener('pointermove', (e) => {
   if (touches.has(e.pointerId)) touches.set(e.pointerId, [e.clientX, e.clientY]);
 
-  if (!drag) return;
+  if (!drag) {
+    canvas.style.cursor = S.started && !deck.classList.contains('photo') && renderer.controlAt(e.clientX, e.clientY) ? 'pointer' : 'grab';
+    return;
+  }
+  if (drag.type === 'control') {
+    if (drag.control === 'volume') {
+      volume.value = drag.volume + (drag.y - e.clientY) / 140;
+      volume.dispatchEvent(new Event('input'));
+    }
+    return;
+  }
   if (drag.type === 'pinch') {
     const [a, b] = [...touches.values()];
     if (b) S.zoomT = Math.max(-0.8, Math.min(0.985, drag.z0 + 0.6 * Math.log(Math.hypot(a[0] - b[0], a[1] - b[1]) / drag.d0)));
@@ -463,18 +543,25 @@ canvas.addEventListener('pointermove', (e) => {
     send({ t: 'platterMove', d: -d });            // platter angle is clockwise-positive
   }
 });
-const release = () => {
+const release = (e) => {
   if (!drag) return;
+  if (drag.type === 'control' && e?.type === 'pointerup' && renderer.controlAt(e.clientX, e.clientY) === drag.control) {
+    if (drag.control === 'meter') inspect('meter');
+    else if (drag.control === 'start') $('b-start').click();
+    else document.querySelector('[data-rpm="' + drag.control + '"]')?.click();
+  }
   if (drag.type === 'arm') send({ t: 'hand', on: false });
-  else if (drag.type === 'orbit' && drag.tap) S.tapped = performance.now();   // powers on in the click / touchend that follows
-  else if (drag.type === 'platter') {
+  else if (drag.type === 'orbit' && drag.tap && e?.type === 'pointerup') {
+    if (deck.classList.contains('photo')) photoMode(false);
+    else S.tapped = performance.now();
+  } else if (drag.type === 'platter') {
     send({ t: 'platter', on: false });
     const r = Math.hypot(drag.p[0], drag.p[1]);
     if (drag.moved < 0.003 && performance.now() - drag.t0 < 400 && r > R_LABEL + 0.002) send({ t: 'cueTo', al: alphaForRadius(r) });
   }
   drag = null; canvas.style.cursor = 'grab';
 };
-for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, (e) => { touches.delete(e.pointerId); release(); });
+for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, (e) => { touches.delete(e.pointerId); release(e); });
 // A tap on the scene powers on. It has to happen in `touchend` or `click`: iOS Safari does not accept
 // `pointerup` as a gesture that may start audio, and the context would stay suspended forever.
 for (const type of ['touchend', 'click']) canvas.addEventListener(type, () => {
@@ -496,7 +583,15 @@ function drawStats() {
   const rec = S.rec && S.rec.pick === pick && t.recSeq === S.rec.seq && (S.rec.lifted ||= !down) ? S.rec : null;
   endOfSide(t, rec, down);
   const k = rec && down && t.xg === t.xg ? rec.tracks.find((k) => t.theta >= k.theta0 && t.theta < k.theta1) : null;
-  if (k) nowPlaying(k.title, `${fmt((t.theta - k.theta0) / W33)} / ${fmt((k.theta1 - k.theta0) / W33)}`, Math.abs(t.wp) * 60 / TAU > 5);
+  if (k && S.motor && t.wp > 1 && !rec.played) {
+    rec.played = true;
+    S.wear = Math.min(1, S.wear + 0.04);
+    if (S.pressing.id) {
+      try { localStorage.setItem('vinyl-wear-' + S.pressing.id, String(S.wear)); }
+      catch { /* Keep wear in memory when storage is disabled. */ }
+    }
+  }
+  if (k) nowPlaying(rec.tracks.length === 1 && S.pressing.title ? S.pressing.title : k.title, `${fmt((t.theta - k.theta0) / W33)} / ${fmt((k.theta1 - k.theta0) / W33)}`, Math.abs(t.wp) * 60 / TAU > 5);
   else if (!rec) nowPlaying(S.recTitle || 'Records');
   else nowPlaying(S.recTitle || 'Records', !down ? '' : t.xg !== t.xg ? 'off the groove'
     : t.theta >= S.rec.thetaLock ? 'run-out' : t.theta > S.rec.tracks[S.rec.tracks.length - 1].theta1 ? 'lead-out' : t.theta < S.rec.tracks[0].theta0 ? 'lead-in' : 'between tracks');
@@ -546,15 +641,17 @@ function tick() {
     else {
       const now = performance.now(), cam = cameraMotion(now);
       animate();
+      deck.classList.toggle('close-up', S.zoom > 0.25);
       renderer.draw({
         thp: t ? t.thp + t.wp * dt : 0, al: t ? t.al : ALPHA_REST, zt: t ? t.zb + t.ze : 5e-3, ze: t ? t.ze : 0, xi: t ? t.xi : 0,
+        focus: S.focus, volume: +volume.value, pressed: now < S.releaseAt ? S.pressed : null, wear: S.wear,
         motor: S.motor, rpm: S.rpm, zoom: S.zoom + cam.zoom, az: S.az + cam.az, el: Math.min(1.55, S.el + cam.el),
         vu: S.vu, warm: S.warm, fire: firelight(), grain: STILL ? 0 : Math.floor(now / 42),   // grain changes 24 times a second
       });
     }
   });
 
-  if (deckShown() && !OG) guard('links', printLinks);
+  if (deckShown() && !OG && !deck.classList.contains('photo')) guard('links', printLinks);
   frame++;
   if (frame % 6 === 0) guard('readout', drawStats);
   guard('loader', drawLoader);
@@ -563,7 +660,7 @@ function tick() {
 // The camera's own motion on top of where the visitor put it: a slow pull-in when the deck first appears, and
 // a gentle sway after a while without input. Neither counts as moving the view (no Reset view).
 function cameraMotion(now) {
-  if (STILL) return { az: 0, el: 0, zoom: 0 };
+  if (STILL || deck.classList.contains('photo')) return { az: 0, el: 0, zoom: 0 };
   const intro = S.introT0 ? (1 - Math.min(1, (now - S.introT0) / 2600)) ** 3 : 1;
   const idle = !drag && !S.resetting && now - S.lastInput > 7000;
   S.driftAmt += ((idle ? 1 : 0) - S.driftAmt) * 0.01;

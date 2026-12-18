@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { readFile } from "node:fs/promises"
+import { readFile, stat } from "node:fs/promises"
 import { test } from "node:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import { CreationArtwork } from "@/components/creation-artwork"
@@ -21,6 +21,13 @@ test("writing exposes complete titles, local links and UTC publication dates", (
   assert.ok(html.includes('href="/blog/feel-dont-think"'))
   assert.ok(html.includes("Nov 30, 2025"))
   assert.ok(html.includes('dateTime="2025-11-30T04:00:00.000Z"'))
+})
+
+test("only the Slop Bots link includes a decorative arena preview", () => {
+  const game = { ...post, title: "Slop Bots", slug: "slop-bots" }
+  const html = renderToStaticMarkup(<PostList posts={[post, game]} />)
+  assert.equal(html.match(/class="arena-preview"/g)?.length, 1)
+  assert.match(html, /href="\/blog\/slop-bots"[^]*class="arena-preview"[^]*aria-hidden="true"/)
 })
 
 test("an empty writing list has an explicit message", () => {
@@ -70,6 +77,19 @@ test("the turntable renders every element the vinyl engine looks up by id", asyn
   assert.ok(ids.size > 20)
 
   for (const id of ids) assert.ok(html.includes(`id="${id}"`), `missing #${id}`)
+})
+
+test("the player offers a flip and the complete Panther pressing", async () => {
+  const html = renderToStaticMarkup(<Turntable />)
+  assert.match(html, /aria-keyshortcuts="f">Flip to B/)
+  const dir = "public/vinyl/assets/side-b"
+  const manifest = JSON.parse(await readFile(`${dir}/record.json`, "utf8"))
+  assert.equal(manifest.id, "side-b")
+  assert.equal(manifest.rec.truncated, false)
+  assert.match(manifest.rec.tracks[0].title, /^Panther - Made in Heights$/i)
+  for (const file of [manifest.walls, manifest.vis.file]) {
+    assert.ok((await stat(`${dir}/${file}`)).size > 0)
+  }
 })
 
 test("footer retains social destinations without music or contact controls", () => {

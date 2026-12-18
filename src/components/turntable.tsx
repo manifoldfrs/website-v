@@ -44,7 +44,7 @@ export function Turntable() {
       </div>
 
       <nav id="toggles" aria-label="Record player">
-        <button id="t-records" type="button" aria-pressed="false" title="Records">
+        <button id="t-records" type="button" aria-pressed="false" aria-label="Records" title="Records">
           <span id="now-cover" aria-hidden="true" hidden />
           <span className="eq" aria-hidden="true"><i /><i /><i /><i /></span>
           <span id="now-title">Records</span>
@@ -72,6 +72,7 @@ export function Turntable() {
       <section id="ctl" className="panel" aria-label="Controls" hidden>
         <div className="row">
           <button id="b-start" type="button">Start</button>
+          <button id="b-flip" type="button" aria-keyshortcuts="f">Flip to B</button>
           <button id="b-cue" type="button">Cue</button>
         </div>
         <div className="row">
@@ -99,11 +100,18 @@ export function Turntable() {
           <input id="f-audio" type="file" accept="audio/*" multiple hidden />
         </div>
         <div className="row"><button id="b-bump" type="button">Knock the table</button></div>
+        <h2>Camera</h2>
+        <p>Drag to frame a photo. Tap to exit.</p>
+        <div className="row">
+          <button type="button" id="b-meter">Meter</button>
+          <button type="button" id="b-label">Label</button>
+          <button type="button" id="b-photo">Photo</button>
+        </div>
       </section>
 
       <section id="shelf" className="panel" aria-label="Records" hidden />
 
-      <div id="power"><span id="power-msg">click to power on</span></div>
+      <div id="power"><button type="button" id="power-msg">click to power on</button></div>
     </DeckShell>
   )
 }

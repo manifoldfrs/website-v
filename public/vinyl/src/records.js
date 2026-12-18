@@ -1,5 +1,4 @@
-// The record shelf. A record with no `tracks` is the house record in ../assets/, cut by scripts/vinyl-lathe.mjs.
-// `cover` is printed on the label.
 export const RECORDS = [
-  { id: 'house', title: 'Stitches in the Streetlight', by: 'Surreal AI', cover: '/images/stitches_cover.jpg' },
+  { id: 'house', side: 'A', catalog: 'FH-001', pressed: '2026-11-12', title: 'Stitches in the Streetlight', by: 'Surreal AI', cover: '/images/stitches_cover.jpg' },
+  { id: 'side-b', side: 'B', labelScale: 1.46, catalog: 'FH-001', pressed: '2026-12-18', title: 'Panther', by: 'Made in Heights', cover: '/images/panther.jpg' },
 ];

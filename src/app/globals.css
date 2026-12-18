@@ -61,6 +61,19 @@ h1 { margin: 0; font-size: 62px; font-weight: 400; line-height: 1.15; letter-spa
 .title-accent { color: var(--accent); }
 .home-writing { max-width: 740px; margin-left: auto; }
 .post-list { margin: 0; padding: 0; list-style: none; }
+.post-link:has(.arena-preview) { position: relative; }
+.arena-preview { position: absolute; top: 50%; right: 9rem; width: 96px; transform: translateY(-50%); opacity: 0; transition: opacity .2s; }
+.post-link:is(:hover, :focus-visible) .arena-preview { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .post-link:is(:hover, :focus-visible) .fighter { animation: jab 1.35s 3; }
+  .post-link:is(:hover, :focus-visible) .impact { animation: spark 1.35s 3; }
+}
+@keyframes jab { 0%, 60%, 100% { transform: translateX(0); } 30% { transform: translateX(13px); } 44% { transform: translateX(3px); } }
+@keyframes spark { 0%, 24%, 45%, 100% { opacity: 0; } 30% { opacity: 1; } }
+@media (max-width: 740px), (hover: none) {
+  .arena-preview { right: 0; width: 56px; opacity: .8; }
+  .post-link:has(.arena-preview) { padding-right: 68px; }
+}
 .post-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: baseline; padding: 20px 0; border-bottom: 1px solid var(--border); }
 .post-title { justify-self: start; font-size: 20px; line-height: 1.5; }
 .post-title-text { background: linear-gradient(to right, var(--link), var(--link)) no-repeat left bottom; background-size: 0% 2px; transition: background-size .3s ease; box-decoration-break: clone; -webkit-box-decoration-break: clone; }

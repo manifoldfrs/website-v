@@ -19,6 +19,31 @@ const STROBE = [-0.158, -0.160], LAMP = [STROBE[0] + 0.7026 * 0.024, STROBE[1] +
 // VU meter window on the plate, front right (x0, y0, x1, y1); the needle pivots just inside its front edge
 const VU = [0.140, -0.184, 0.228, -0.152], VU_PIVOT = [(VU[0] + VU[2]) / 2, VU[1] + 0.004], VU_SWING = 0.85;
 
+const KEYS = [
+  ['start', -0.139, -0.184, -0.097, -0.158, 0.004],
+  ['33.3333', -0.088, -0.186, -0.066, -0.174, 0.003],
+  ['45', -0.060, -0.186, -0.038, -0.174, 0.003],
+];
+
+function engravings(gl) {
+  const sheet = document.createElement('canvas');
+  sheet.width = 2048;
+  sheet.height = 256;
+  const ink = sheet.getContext('2d');
+  ink.fillStyle = 'white';
+  ink.textAlign = 'center';
+  ink.textBaseline = 'middle';
+  ink.font = 'italic 116px "Snell Roundhand", "Bradley Hand", cursive';
+  ink.fillText('The adventures continue', 1024, 65, 1960);
+  ink.font = 'bold 76px monospace';
+  ['START / STOP', '33', '45', 'V U'].forEach((text, i) => ink.fillText(text, 256 + i * 512, 192, 480));
+  const texture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  return texture;
+}
+
 const BLACK = [0.012, 0.012, 0.013], CHROME = [0.62, 0.63, 0.66], AMBER = [1.0, 0.55, 0.12];
 // the stylus cantilever hinges in the cartridge here (headshell frame) and reaches CANT_L forward to the tip
 const CANT = [-0.0045, 0, -0.0270], CANT_L = 0.0045;
@@ -49,9 +74,9 @@ export class Renderer {
       edge: m(G.cyl(R_DISC, R_DISC, -0.0013, 0, 128, false)), disc: m(G.annulus(0.0036, R_DISC, 56, 192)),
       strobe: m(G.merge(at(L([[0.019, DECK_Z], [0.019, -0.006], [0.0175, -0.0045], [0, -0.0045]], 32), STROBE[0], STROBE[1]))),
       lens: m(G.box(-0.0015, -0.006, -0.018, 0.0015, 0.006, -0.008)),
-      buttons: m(G.merge(G.rbox(-0.139, -0.184, -0.097, -0.158, DECK_Z, DECK_Z + 0.004, 0.003, 0.0008),
-        G.rbox(-0.088, -0.186, -0.066, -0.174, DECK_Z, DECK_Z + 0.003, 0.002, 0.0006), G.rbox(-0.060, -0.186, -0.038, -0.174, DECK_Z, DECK_Z + 0.003, 0.002, 0.0006),
-        G.rbox(0.2335, -0.118, 0.2545, -0.102, DECK_Z, DECK_Z + 0.009, 0.002, 0.001),
+      keys: KEYS.map(([, x, y, x1, y1, h]) => m(G.rbox(x, y, x1, y1, DECK_Z, DECK_Z + h, 0.002, 0.0006))),
+      cueLight: m(G.cyl(0.00085, 0.00085, -0.025, -0.024, 16)),
+      buttons: m(G.merge(G.rbox(0.2335, -0.118, 0.2545, -0.102, DECK_Z, DECK_Z + 0.009, 0.002, 0.001),
         G.rbox(-0.125, 0.172, -0.085, 0.1885, DECK_Z, DECK_Z + 0.011, 0.002, 0.001), G.rbox(0.130, 0.172, 0.170, 0.1885, DECK_Z, DECK_Z + 0.011, 0.002, 0.001))),
       slot: m(G.rbox(0.2385, -0.170, 0.2495, -0.050, DECK_Z, DECK_Z + 0.0005, 0.002, 0.0002)),
       ledStart: m(G.merge(at(led, -0.132, -0.1635, DECK_Z + 0.004))), led33: m(G.merge(at(led, -0.084, -0.180, DECK_Z + 0.003))),
@@ -79,7 +104,7 @@ export class Renderer {
       vuFace: m(G.box(VU[0] + 0.003, VU[1] + 0.003, DECK_Z + 0.0024, VU[2] - 0.003, VU[3] - 0.003, DECK_Z + 0.0031)),
       needle: m(G.merge(G.box(-0.00022, 0, 0, 0.00022, 0.0212, 0.0003), G.cyl(0.0011, 0.0011, 0, 0.0006, 16))),
     };
-    this.tex = { lut: gl.createTexture(), vis: gl.createTexture(), label: gl.createTexture(), shadow: gl.createTexture() };
+    this.tex = { engravings: engravings(gl), lut: gl.createTexture(), vis: gl.createTexture(), label: gl.createTexture(), shadow: gl.createTexture() };
     gl.bindTexture(gl.TEXTURE_2D, this.tex.shadow);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, SHADOW, SHADOW, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
     for (const [p, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
@@ -97,7 +122,7 @@ export class Renderer {
   }
 
   // art: the record's cover image, or null for the printed paper label
-  setArt(art) { this.art = art; this.setLabel(this.titles); }
+  setArt(art, pressing) { this.pressing = pressing; this.art = art; this.setLabel(this.titles); }
 
   // Where the scene is drawn before the post pass: a multisampled buffer, the texture it resolves to,
   // and two quarter-size textures for the bloom. Remade when the canvas changes size.
@@ -107,7 +132,7 @@ export class Renderer {
     if (old) {
       for (const f of [old.scene, old.flat, ...old.bloom.map((b) => b.fbo)]) gl.deleteFramebuffer(f);
       for (const r of [old.color, old.depth]) gl.deleteRenderbuffer(r);
-      for (const t of [old.tex, ...old.bloom.map((b) => b.tex)]) gl.deleteTexture(t);
+      for (const t of [old.tex, old.depthTex, ...old.bloom.map((b) => b.tex)]) gl.deleteTexture(t);
     }
     const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES));
     const buffer = (format, attach) => {
@@ -127,14 +152,21 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, scene);
     const color = buffer(gl.RGBA8, gl.COLOR_ATTACHMENT0), depth = buffer(gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT);
     const flat = texture(w, h), bw = Math.max(1, w >> 2), bh = Math.max(1, h >> 2);
-    this.rt = { w, h, scene, color, depth, flat: flat.fbo, tex: flat.tex, bloom: [texture(bw, bh), texture(bw, bh)] };
+    const depthTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, depthTex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, w, h);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, flat.fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depthTex, 0);
+    this.rt = { w, h, scene, depthTex, color, depth, flat: flat.fbo, tex: flat.tex, bloom: [texture(bw, bh), texture(bw, bh)] };
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return this.rt;
   }
 
   setLabel(titles) {
     this.titles = titles;
-    const c = drawLabel(titles, this.art);       // the artwork is in label.js
+    const c = drawLabel(titles, this.art, this.pressing);       // the artwork is in label.js
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.tex.label);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
@@ -166,11 +198,17 @@ export class Renderer {
   // orbit camera: st.az (around the deck), st.el (elevation), st.zoom (0 = whole deck, 1 = at the stylus, < 0 = further away)
   camera(st) {
     const c = this.canvas, asp = c.width / c.height, z = st.zoom, zi = Math.max(0, z), [sx, sy] = stylusXY(st.al);
-    const at = st.at || [lerp(0.042, sx, zi), lerp(0, sy, zi), lerp(-0.015, 0, zi)], base = Math.max(0.95, 0.95 * 1.5 / asp);
-    const dist = st.dist || (z >= 0 ? lerp(base, 0.06, z) : base * Math.exp(-0.9 * z)), ce = Math.cos(st.el);   // z < 0 pulls back
+    const target = st.focus === 'meter' ? [VU_PIVOT[0], -0.168, DECK_Z + 0.003]
+      : st.focus === 'label' ? [0, 0, 0] : [sx, sy, 0];
+    const aim = st.focus ? Math.min(1, zi / 0.90) : zi;
+    const at = st.at || [lerp(0.042, target[0], aim), target[1] * aim, lerp(-0.015, target[2], aim)];
+    const base = Math.max(0.95, 0.95 * lerp(1.25, 1.5, Math.min(1, Math.max(0, (asp - 0.6) / 0.6))) / asp);
+    const close = st.focus ? (st.focus === 'label' ? 0.23 : 0.15) / Math.min(1, asp) : 0.06;
+    const dist = st.dist || (z >= 0 ? lerp(base, close, z) : base * Math.exp(-0.9 * z)), ce = Math.cos(st.el);   // z < 0 pulls back
     const eye = [at[0] + dist * ce * Math.sin(st.az), at[1] - dist * ce * Math.cos(st.az), at[2] + dist * Math.sin(st.el)];
     const v = G.lookAt(eye, at);
-    this.cam = { eye, asp, ...v, vp: G.mul(G.perspective(FOV, asp, lerp(0.05, 0.004, zi), 150), v.m) };
+    const focus = target.reduce((d, x, i) => d + (x - eye[i]) * v.fwd[i], 0);
+    this.cam = { eye, asp, focus, near: lerp(0.05, 0.004, zi), ...v, vp: G.mul(G.perspective(FOV, asp, lerp(0.05, 0.004, zi), 150), v.m) };
     return this.cam;
   }
 
@@ -183,6 +221,16 @@ export class Renderer {
     if (d[2] >= -1e-6) return null;
     const k = (z - cam.eye[2]) / d[2];
     return [cam.eye[0] + k * d[0], cam.eye[1] + k * d[1]];
+  }
+
+  controlAt(x, y) {
+    const knob = this.pick(x, y, -0.0045);
+    if (knob && Math.hypot(knob[0] - STROBE[0], knob[1] - STROBE[1]) < 0.019) return 'volume';
+    const p = this.pick(x, y, DECK_Z + 0.003);
+    if (!p) return null;
+    const inside = ([x0, y0, x1, y1]) => p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1;
+    if (inside(VU)) return 'meter';
+    return KEYS.find(([, ...bounds]) => inside(bounds))?.[0];
   }
 
   // distance (m) from a point on the arm's plane to the tonearm (tube or headshell), for grabbing it
@@ -216,18 +264,22 @@ export class Renderer {
     const glow = (k, col = AMBER) => col.map((v) => v * 2.2 * k);
     const needleM = G.chain(G.T(VU_PIVOT[0], VU_PIVOT[1], DECK_Z + 0.0032), G.Rz(VU_SWING - 2 * VU_SWING * (st.vu || 0)));
     // [mesh, model, albedo, roughness, metalness, mode, emissive]
+    const travel = (key) => st.pressed === key ? G.T(0, 0, -0.0016) : I;
+    const knob = G.chain(G.T(...STROBE, 0), G.Rz(st.bare ? 0 : (0.5 - st.volume) * 4.7), G.T(-STROBE[0], -STROBE[1], 0));
     const items = [
       [m.floor, I, [0.007, 0.0068, 0.0066], 0.5, 0, 5, off], [m.feet, I, BLACK, 0.8, 0, 0, off],
       [m.body, I, BLACK, 0.62, 0, 0, off], [m.plate, I, [0.045, 0.047, 0.052], 0.46, 0.75, 2, off],
-      [m.platter, spin, [0.075, 0.075, 0.08], 0.36, 1, 3, off], [m.mat, spin, [0.010, 0.010, 0.010], 0.9, 0, 0, off],
+      [m.platter, spin, [0.075, 0.075, 0.08], 0.36, 1, 3, off], [m.mat, spin, [0.010, 0.010, 0.010], 0.9, 0, 12, off],
       [m.spindle, I, CHROME, 0.14, 1, 1, off],
-      [m.strobe, I, [0.02, 0.02, 0.022], 0.4, 0.5, 0, off], [m.lens, lensM, [0.15, 0.01, 0.01], 0.3, 0, 0, [2.4 * on, 0.16 * on, 0.05 * on]],
+      [m.strobe, knob, [0.06, 0.06, 0.062], 0.34, 0.8, 7, off], [m.lens, lensM, [0.15, 0.01, 0.01], 0.3, 0, 0, [2.4 * on, 0.16 * on, 0.05 * on]],
+      ...KEYS.map(([key], i) => [m.keys[i], travel(key), [0.067, 0.068, 0.07], 0.36, 0.65, 8 + i, off]),
+      [m.cueLight, G.chain(head, G.T(0.004, 0, 0)), CHROME, 0.25, 0.2, 0, glow(lit * 0.45)],
       [m.buttons, I, [0.028, 0.028, 0.030], 0.42, 0.3, 0, off], [m.slot, I, [0.004, 0.004, 0.004], 0.25, 0, 0, off],
-      [m.ledStart, I, [0.05, 0.03, 0.01], 0.3, 0, 0, glow(on)], [m.led33, I, [0.05, 0.03, 0.01], 0.3, 0, 0, glow(r33 ? lit : 0)],
-      [m.led45, I, [0.05, 0.03, 0.01], 0.3, 0, 0, glow(r45 ? lit : 0)], [m.ledPitch, I, [0.01, 0.05, 0.02], 0.3, 0, 0, glow(lit, [0.2, 1.0, 0.35])],
+      [m.ledStart, travel('start'), [0.05, 0.03, 0.01], 0.3, 0, 0, glow(on)], [m.led33, travel('33.3333'), [0.05, 0.03, 0.01], 0.3, 0, 0, glow(r33 ? lit : 0)],
+      [m.led45, travel('45'), [0.05, 0.03, 0.01], 0.3, 0, 0, glow(r45 ? lit : 0)], [m.ledPitch, I, [0.01, 0.05, 0.02], 0.3, 0, 0, glow(lit, [0.2, 1.0, 0.35])],
       [m.tower, I, [0.020, 0.020, 0.022], 0.38, 0.6, 0, off], [m.towerCap, I, CHROME, 0.16, 1, 0, off],
       [m.tube, arm, [0.30, 0.30, 0.32], 0.16, 1, 0, off], [m.weight, arm, [0.022, 0.022, 0.024], 0.42, 0.7, 0, off], [m.dial, arm, CHROME, 0.28, 1, 0, off],
-      [m.collar, head, CHROME, 0.2, 1, 0, off], [m.cantilever, cant, [0.55, 0.55, 0.58], 0.3, 1, 0, off], [m.shell, head, [0.014, 0.014, 0.015], 0.4, 0.2, 0, off], [m.holder, head, [0.80, 0.36, 0.05], 0.42, 0, 0, off],
+      [m.collar, head, CHROME, 0.2, 1, 0, off], [m.cantilever, cant, [0.55, 0.55, 0.58], 0.3, 1, 0, off], [m.shell, head, [0.039, 0.040, 0.043], 0.35, 0.72, 11, off], [m.holder, head, [0.80, 0.36, 0.05], 0.42, 0, 0, off],
     ];
 
     items.push([m.vuBezel, I, [0.018, 0.018, 0.019], 0.4, 0.4, 0, off], [m.vuFace, I, [0.62, 0.5, 0.32], 0.55, 0, 6, glow(0.16 * lit * lit, [1.0, 0.62 * (0.5 + 0.5 * lit), 0.26 * lit])],   // a filament: redder while it is still coming on
@@ -247,7 +299,11 @@ export class Renderer {
     if (st.bare) gl.clearColor(0, 0, 0, 0); else gl.clearColor(0.004, 0.004, 0.005, 0);   // alpha is the bloom (shaders.js glow)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.tex.shadow);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.tex.engravings);
     const common = (u) => {
+      gl.uniform1i(u.uInk, 4);
+      gl.uniform4f(u.uTip, ...stylusXY(st.al), st.zt, lit);
       gl.uniformMatrix4fv(u.uVP, false, cam.vp); gl.uniformMatrix4fv(u.uLVP, false, this.lvp); gl.uniform3fv(u.uEye, cam.eye);
       gl.uniform1i(u.uShadow, 3); gl.uniform4f(u.uLamp, LAMP[0], LAMP[1], LAMP[2], on); gl.uniform4fv(u.uFire, st.fire);
     };
@@ -259,7 +315,7 @@ export class Renderer {
       gl.bindVertexArray(mesh.vao); gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
     }
 
-    if (info) this.drawDisc(info, discM, common);
+    if (info) this.drawDisc(info, discM, common, st.wear || 0);
     this.post(rt, st);
   }
 
@@ -267,7 +323,8 @@ export class Renderer {
   post(rt, st) {
     const gl = this.gl, [a, b] = rt.bloom;
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, rt.scene); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, rt.flat);
-    gl.blitFramebuffer(0, 0, rt.w, rt.h, 0, 0, rt.w, rt.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    const macro = st.focus ? 0 : Math.max(0, (st.zoom - 0.8) * 16);
+    gl.blitFramebuffer(0, 0, rt.w, rt.h, 0, 0, rt.w, rt.h, gl.COLOR_BUFFER_BIT | (macro ? gl.DEPTH_BUFFER_BIT : 0), gl.NEAREST);
     gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(null); gl.activeTexture(gl.TEXTURE0);
     const pass = (prog, to, from, sx, sy) => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo); gl.viewport(0, 0, to.w, to.h);
@@ -280,14 +337,19 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, rt.w, rt.h);
     gl.useProgram(this.final.p); gl.bindTexture(gl.TEXTURE_2D, rt.tex); gl.uniform1i(u.uTex, 0);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, a.tex); gl.uniform1i(u.uBloom, 1);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, rt.depthTex);
+    gl.uniform1i(u.uDepth, 2);
+    gl.uniform3f(u.uFocus, this.cam.near, this.cam.focus, macro * dpr);
     gl.uniform1f(u.uBloomK, BLOOM); gl.uniform4f(u.uGrain, seed * 0.618 % 1 * 97, seed * 0.414 % 1 * 61, st.bare ? 0 : GRAIN, dpr);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.enable(gl.DEPTH_TEST);
   }
 
-  drawDisc(info, discM, common) {
+  drawDisc(info, discM, common, wear) {
     const gl = this.gl, m = this.m, u = this.rec.u;
     gl.useProgram(this.rec.p); common(u); gl.uniformMatrix4fv(u.uM, false, discM);
+    gl.uniform1f(u.uWear, wear);
     gl.uniform3fv(u.uWarp, info.warp); gl.uniform4fv(u.uScr, info.scr); gl.uniform1i(u.uNScr, info.nScr);
     gl.uniform1f(u.uRLo, info.rLo); gl.uniform1f(u.uRHi, info.rHi); gl.uniform1f(u.uRows, info.rows);
     gl.uniform1f(u.uRevEnd, info.revEnd); gl.uniform1f(u.uW, GROOVE_W); gl.uniform1f(u.uDust, info.dust);

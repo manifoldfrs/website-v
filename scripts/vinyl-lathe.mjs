@@ -4,7 +4,7 @@
  * Remixed from rauchg/vinyl's lathe.mjs (MIT, see public/vinyl/LICENSE). Needs ffmpeg.
  *
  * Usage:
- *   node scripts/vinyl-lathe.mjs <audio-file> [more files...]
+ *   node scripts/vinyl-lathe.mjs [--side-b] <audio-file> [more files...]
  *
  * Each file becomes one track on the same side, in the order given.
  * After cutting, update the title in public/vinyl/src/records.js.
@@ -111,8 +111,11 @@ function build({ id, out, load, cutOpts, keepSource }) {
 
 const files = process.argv.slice(2)
 
+const sideB = files[0] === "--side-b"
+if (sideB) files.shift()
+
 if (!files.length) {
-  console.error("Usage: node scripts/vinyl-lathe.mjs <audio-file> [more files...]")
+  console.error("Usage: node scripts/vinyl-lathe.mjs [--side-b] <audio-file> [more files...]")
   process.exit(1)
 }
 
@@ -121,4 +124,4 @@ if (!ffmpeg) {
   process.exit(1)
 }
 
-build({ id: "house", out: assets, load: () => files.map(decode), cutOpts: HOUSE_CUT, keepSource: false })
+build({ id: sideB ? "side-b" : "house", out: sideB ? join(assets, "side-b") : assets, load: () => files.map(decode), cutOpts: HOUSE_CUT, keepSource: false })
