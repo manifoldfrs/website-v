@@ -14,15 +14,19 @@ const CB = Math.cos(ARM_BETA), SB = Math.sin(ARM_BETA), lerp = (a, b, t) => a + 
 const P3 = [ARM_LE - 0.040 * CB, 0.040 * SB, -0.0125];
 const TUBE = G.bezier([0, 0, 0], [0.075 * Math.cos(0.28), 0.075 * Math.sin(0.28), -0.003], [P3[0] - 0.075 * CB, P3[1] + 0.075 * SB, -0.0085], P3, 32);
 const REST_PT = TUBE[20];
-const STROBE = [-0.158, -0.160], LAMP = [STROBE[0] + 0.7026 * 0.024, STROBE[1] + 0.7115 * 0.024, -0.013];
+const STROBE = [-0.155, -0.113];
+const lampAngle = Math.atan2(-STROBE[1], -STROBE[0]);
+const lampPoint = (radius) => [STROBE[0] + radius * Math.cos(lampAngle), STROBE[1] + radius * Math.sin(lampAngle)];
+const LAMP = [...lampPoint(0.024), -0.013];
+const LENS = G.chain(G.T(...lampPoint(0.0185), 0), G.Rz(lampAngle));
 
 // VU meter window on the plate, front right (x0, y0, x1, y1); the needle pivots just inside its front edge
 const VU = [0.140, -0.184, 0.228, -0.152], VU_PIVOT = [(VU[0] + VU[2]) / 2, VU[1] + 0.004], VU_SWING = 0.85;
 
 const KEYS = [
-  ['start', -0.139, -0.184, -0.097, -0.158, 0.004],
-  ['33.3333', -0.088, -0.186, -0.066, -0.174, 0.003],
-  ['45', -0.060, -0.186, -0.038, -0.174, 0.003],
+  ['start', -0.176, -0.178, -0.134, -0.152, 0.004],
+  ['33.3333', -0.112, -0.178, -0.090, -0.166, 0.003],
+  ['45', -0.081, -0.178, -0.059, -0.166, 0.003],
 ];
 
 function engravings(gl) {
@@ -57,6 +61,9 @@ export class Renderer {
     if (!gl) throw new Error('WebGL2 is required');
     this.canvas = canvas;
     this.std = G.program(gl, STD_VS, STD_FS); this.rec = G.program(gl, REC_VS, REC_FS); this.dep = G.program(gl, STD_VS, DEPTH_FS);
+    gl.useProgram(this.std.p);
+    gl.uniform2fv(this.std.u.uKnob, STROBE);
+    gl.uniform4fv(this.std.u.uKeys, KEYS.flatMap(([, x, y, x1, y1]) => [x, y, x1, y1]));
     this.bright = G.program(gl, POST_VS, BRIGHT_FS); this.blur = G.program(gl, POST_VS, BLUR_FS); this.final = G.program(gl, POST_VS, FINAL_FS);
     const m = (d) => G.mesh(gl, d), L = G.lathe, at = (d, x, y, z = 0) => [d, [x, y, z]];
     const foot = L([[0, FLOOR_Z], [0.026, FLOOR_Z], [0.028, FLOOR_Z + 0.002], [0.028, -0.066], [0.024, -0.062], [0, -0.062]], 32);
@@ -79,8 +86,8 @@ export class Renderer {
       buttons: m(G.merge(G.rbox(0.2335, -0.118, 0.2545, -0.102, DECK_Z, DECK_Z + 0.009, 0.002, 0.001),
         G.rbox(-0.125, 0.172, -0.085, 0.1885, DECK_Z, DECK_Z + 0.011, 0.002, 0.001), G.rbox(0.130, 0.172, 0.170, 0.1885, DECK_Z, DECK_Z + 0.011, 0.002, 0.001))),
       slot: m(G.rbox(0.2385, -0.170, 0.2495, -0.050, DECK_Z, DECK_Z + 0.0005, 0.002, 0.0002)),
-      ledStart: m(G.merge(at(led, -0.132, -0.1635, DECK_Z + 0.004))), led33: m(G.merge(at(led, -0.084, -0.180, DECK_Z + 0.003))),
-      led45: m(G.merge(at(led, -0.056, -0.180, DECK_Z + 0.003))), ledPitch: m(G.merge(at(led, 0.229, -0.110, DECK_Z))),
+      keyLights: KEYS.map(([key, x, , , y1, h]) => m(G.merge(at(led, x + (key === 'start' ? 0.007 : 0.004), y1 - 0.006, DECK_Z + h)))),
+      ledPitch: m(G.merge(at(led, 0.229, -0.110, DECK_Z))),
       tower: m(G.merge(at(L([[0.034, DECK_Z], [0.034, -0.0195], [0.031, -0.018], [0.021, -0.018], [0.021, 0.008], [0.0185, 0.010], [0.0185, 0.045], [0.017, 0.0465], [0, 0.0465]], 48), PIVOT_X, PIVOT_Y),
         at(L([[0.0095, DECK_Z], [0.0095, -0.012], [0.0085, -0.011], [0, -0.011]], 24), PIVOT_X + 0.047, PIVOT_Y + 0.012),
         at(L([[0.006, DECK_Z], [0.006, -0.015], [0, -0.015]], 20), PIVOT_X + 0.042, PIVOT_Y - 0.046),
@@ -259,9 +266,9 @@ export class Renderer {
     const bend = (v) => Math.max(-0.25, Math.min(0.25, v / CANT_L));
     const cant = G.chain(head, G.T(...CANT), G.Ry(-bend(ze)), G.Rz(bend(st.xi || 0)), G.T(-CANT[0], -CANT[1], -CANT[2]));
     const lit = st.warm;
-    const lensM = G.chain(G.T(STROBE[0] + 0.7026 * 0.0185, STROBE[1] + 0.7115 * 0.0185, 0), G.Rz(0.7917));
     const on = st.motor ? 1 : 0, r33 = st.rpm < 40 || st.rpm > 70, r45 = st.rpm > 40, off = [0, 0, 0];
     const glow = (k, col = AMBER) => col.map((v) => v * 2.2 * k);
+    const lights = [on, r33 ? lit : 0, r45 ? lit : 0];
     const needleM = G.chain(G.T(VU_PIVOT[0], VU_PIVOT[1], DECK_Z + 0.0032), G.Rz(VU_SWING - 2 * VU_SWING * (st.vu || 0)));
     // [mesh, model, albedo, roughness, metalness, mode, emissive]
     const travel = (key) => st.pressed === key ? G.T(0, 0, -0.0016) : I;
@@ -271,12 +278,12 @@ export class Renderer {
       [m.body, I, BLACK, 0.62, 0, 0, off], [m.plate, I, [0.045, 0.047, 0.052], 0.46, 0.75, 2, off],
       [m.platter, spin, [0.075, 0.075, 0.08], 0.36, 1, 3, off], [m.mat, spin, [0.010, 0.010, 0.010], 0.9, 0, 12, off],
       [m.spindle, I, CHROME, 0.14, 1, 1, off],
-      [m.strobe, knob, [0.06, 0.06, 0.062], 0.34, 0.8, 7, off], [m.lens, lensM, [0.15, 0.01, 0.01], 0.3, 0, 0, [2.4 * on, 0.16 * on, 0.05 * on]],
+      [m.strobe, knob, [0.06, 0.06, 0.062], 0.34, 0.8, 7, off], [m.lens, LENS, [0.15, 0.01, 0.01], 0.3, 0, 0, [2.4 * on, 0.16 * on, 0.05 * on]],
       ...KEYS.map(([key], i) => [m.keys[i], travel(key), [0.067, 0.068, 0.07], 0.36, 0.65, 8 + i, off]),
       [m.cueLight, G.chain(head, G.T(0.004, 0, 0)), CHROME, 0.25, 0.2, 0, glow(lit * 0.45)],
       [m.buttons, I, [0.028, 0.028, 0.030], 0.42, 0.3, 0, off], [m.slot, I, [0.004, 0.004, 0.004], 0.25, 0, 0, off],
-      [m.ledStart, travel('start'), [0.05, 0.03, 0.01], 0.3, 0, 0, glow(on)], [m.led33, travel('33.3333'), [0.05, 0.03, 0.01], 0.3, 0, 0, glow(r33 ? lit : 0)],
-      [m.led45, travel('45'), [0.05, 0.03, 0.01], 0.3, 0, 0, glow(r45 ? lit : 0)], [m.ledPitch, I, [0.01, 0.05, 0.02], 0.3, 0, 0, glow(lit, [0.2, 1.0, 0.35])],
+      ...KEYS.map(([key], i) => [m.keyLights[i], travel(key), [0.05, 0.03, 0.01], 0.3, 0, 0, glow(lights[i])]),
+      [m.ledPitch, I, [0.01, 0.05, 0.02], 0.3, 0, 0, glow(lit, [0.2, 1.0, 0.35])],
       [m.tower, I, [0.020, 0.020, 0.022], 0.38, 0.6, 0, off], [m.towerCap, I, CHROME, 0.16, 1, 0, off],
       [m.tube, arm, [0.30, 0.30, 0.32], 0.16, 1, 0, off], [m.weight, arm, [0.022, 0.022, 0.024], 0.42, 0.7, 0, off], [m.dial, arm, CHROME, 0.28, 1, 0, off],
       [m.collar, head, CHROME, 0.2, 1, 0, off], [m.cantilever, cant, [0.55, 0.55, 0.58], 0.3, 1, 0, off], [m.shell, head, [0.039, 0.040, 0.043], 0.35, 0.72, 11, off], [m.holder, head, [0.80, 0.36, 0.05], 0.42, 0, 0, off],

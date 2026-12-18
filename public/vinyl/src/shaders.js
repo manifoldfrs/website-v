@@ -89,6 +89,7 @@ void main() {}`;
 export const STD_FS = COMMON + `
 in vec3 vP, vN, vO; out vec4 o;
 uniform mat4 uM; uniform vec3 uCol, uEmis; uniform float uRough, uMetal; uniform int uMode; uniform vec2 uPivot;
+uniform vec2 uKnob; uniform vec4 uKeys[3];
 uniform vec4 uVu;   // VU meter window: x0 y0 x1 y1
 // the plinth's shadow on the table in the firelight: is the way to the fire blocked, at four heights up the plinth?
 float fireShadow(vec3 P) {
@@ -106,7 +107,7 @@ void main() {
   vec3 N = normalize(vN), alb = uCol, em = uEmis; float rough = uRough, metal = uMetal, ao = 1.0, fade = 1.0;
   float ro = length(vO.xy), px = fwidth(vO.x) + fwidth(vO.y) + fwidth(vO.z);
   if (uMode == 7) {
-    vec2 p = vO.xy + vec2(0.158, 0.160);
+    vec2 p = vO.xy - uKnob;
     if (N.z > 0.9) {
       float tick = length(p - vec2(0.0, clamp(p.y, 0.011, 0.016)));
       alb += vec3(0.75, 0.58, 0.34) * (1.0 - smoothstep(0.0004, 0.0005 + px, tick));
@@ -116,7 +117,8 @@ void main() {
     }
   }
   if (uMode >= 8 && uMode <= 10 && N.z > 0.9) {
-    vec2 center = uMode == 8 ? vec2(-0.118,-0.173) : vec2(uMode == 9 ? -0.074 : -0.046,-0.180);
+    vec4 key = uKeys[uMode - 8];
+    vec2 center = (key.xy + key.zw) * 0.5 + (uMode == 8 ? vec2(0.0,-0.002) : vec2(0.003,0.0));
     vec2 uv = (vO.xy - center) / vec2(uMode == 8 ? 0.034 : 0.016, -0.008) + 0.5;
     float mark = texture(uInk, (vec2(float(uMode-8),1.0) + uv) * vec2(0.25,0.5)).a;
     if (all(lessThan(abs(uv-0.5),vec2(0.5)))) alb += vec3(0.44,0.4,0.34) * mark;
@@ -142,9 +144,11 @@ void main() {
   if (uMode == 2 && N.z > 0.5) {                        // deck plate: paint texture + contact occlusion
     alb *= 0.88 + 0.24 * hash(floor(vP.xy * 2500.0)) * (1.0 - smoothstep(2e-4, 1e-3, px));
     ao *= plateAo(vP);
-    float gap = length(max(abs(vP.xy + vec2(0.118,0.171)) - vec2(0.021,0.013), 0.0));
-    gap = min(gap, length(max(abs(vP.xy + vec2(0.063,0.180)) - vec2(0.025,0.006), 0.0)));
-    gap = min(gap, length(vP.xy + vec2(0.158,0.160)) - 0.018);
+    float gap = length(vP.xy - uKnob) - 0.018;
+    for (int i = 0; i < 3; i++) {
+      vec4 key = uKeys[i];
+      gap = min(gap, distance(vP.xy, clamp(vP.xy, key.xy, key.zw)));
+    }
     ao *= mix(0.28,1.0,smoothstep(0.0,0.007,gap));
     alb *= ao;
   }
