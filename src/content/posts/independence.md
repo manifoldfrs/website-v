@@ -1,6 +1,6 @@
 ---
 layout: post
-title: "Think for yourself"
+title: "Thou mayest"
 date: 2026-10-22
 categories:
   - Posts
