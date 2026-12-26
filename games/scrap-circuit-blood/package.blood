@@ -1,0 +1,7 @@
+Package {
+    name: "scrap"
+    src: "."
+    entry: "scrap.step"
+    caps: []
+    ffi: Ffi { symbols: ["reset", "step", "state_size"] }
+}

@@ -1,0 +1,283 @@
+namespace scrap
+
+priv const READY: i32 = 0
+priv const WINDUP: i32 = 1
+priv const STRIKE: i32 = 2
+priv const RECOVERING: i32 = 3
+priv const BLOCKING: i32 = 4
+priv const STAGGERED: i32 = 5
+priv const LASER_CHARGING: i32 = 6
+priv const LASER_FIRING: i32 = 7
+priv const JUMPING: i32 = 8
+priv const TRANSFORMING: i32 = 9
+priv const TELEPORT_CHARGING: i32 = 10
+priv const ARRIVING: i32 = 11
+priv const HOVER_CHARGING: i32 = 12
+priv const HOVER_FIRING: i32 = 13
+priv const LANDING: i32 = 14
+priv const RETREATING: i32 = 15
+
+priv const LEFT: i32 = 1
+priv const RIGHT: i32 = 2
+priv const PUNCH: i32 = 4
+priv const GUARD: i32 = 8
+priv const LASER: i32 = 16
+priv const JUMP: i32 = 32
+priv const TELEPORT: i32 = 64
+priv const HOVER: i32 = 128
+priv const RETREAT: i32 = 256
+
+@derive(Copy)
+@repr(C)
+priv struct Fighter {
+    priv x: f64,
+    priv health: i32,
+    priv action: i32 = READY,
+    priv ticks: i32 = 0,
+}
+
+@repr(C)
+pub struct Fight {
+    priv frame: [u8; 12],
+    priv player: Fighter,
+    priv cpu: Fighter,
+    priv round: i32,
+    priv speed: f64,
+    priv windup: i32,
+    priv delay: i32,
+    priv guard_chance: i32,
+    priv damage: i32,
+    priv wait: i32,
+    priv laser_wait: i32,
+    priv jump_wait: i32,
+    priv teleport_wait: i32,
+    priv airborne: i32,
+    priv tap: u64,
+    priv feed: u64,
+    priv words: [u64; 607],
+}
+
+@export("state_size")
+pub fn state_size() -> u32 { std.mem.size_of<Fight>().to_u32() }
+
+priv fn next_seed(x: u64) -> u64 { x * 48271 % 2147483647 }
+
+@overflow(wrap)
+priv fn seed(mut f: Fight, value: i64) {
+    let n = value % 2147483647
+    if n < 0 { n += 2147483647 }
+    if n == 0 { n = 89482311 }
+    let x = n.to_u64()
+    for _ in 0..20 { x = next_seed(x) }
+    for i in 0..607 {
+        let a = next_seed(x)
+        let b = next_seed(a)
+        x = next_seed(b)
+        f.words[i] = (a << 40) ^ (b << 20) ^ x ^ COOKED[i]
+    }
+    f.tap = 0
+    f.feed = 334
+}
+
+@overflow(wrap)
+priv fn random_below(mut f: Fight, bound: u64) -> i32 {
+    let limit: u64 = 2147483648 - (2147483648 % bound)
+    loop {
+        f.tap = (f.tap + 606) % 607
+        f.feed = (f.feed + 606) % 607
+        let word = f.words[f.feed] + f.words[f.tap]
+        f.words[f.feed] = word
+        let v = (word >> 32) & 0x7fffffff
+        if v < limit { return (v % bound).to_i32() }
+    }
+}
+
+priv fn start(mut p: Fighter, action: i32, ticks: i32) {
+    p.action = action
+    p.ticks = ticks
+}
+
+@export("reset")
+pub fn reset(mut f: Fight, value: i64, round: i32) {
+    seed(mut f, value)
+    let wins = (std.num.max(1, round) - 1).to_f64()
+    let pressure = wins / (wins + 3.0)
+    let boss = round >= 4
+    let health: i32 = if boss { 135 } else { 100 }
+    f.player = Fighter { x: 70.0, health: 100 }
+    f.cpu = Fighter { x: 186.0, health }
+    f.round = round
+    f.speed = 1.1 + 0.9 * pressure
+    f.windup = 17 - (11.0 * pressure).to_i32()
+    f.delay = 11 - (8.0 * pressure).to_i32()
+    f.guard_chance = 22 + (50.0 * pressure).to_i32()
+    f.damage = 14 + (11.0 * pressure).to_i32()
+    f.wait = 0
+    f.laser_wait = 0
+    f.jump_wait = 0
+    f.teleport_wait = if boss { 60 } else if round >= 3 { 24 } else { 0 }
+    f.airborne = 0
+    if boss {
+        f.damage += 3
+        f.guard_chance += 16
+    }
+    if round >= 8 {
+        f.speed += 0.3
+        f.windup = std.num.max(7, f.windup - 3)
+        f.delay = std.num.max(3, f.delay - 3)
+    }
+    if round == 4 { start(mut f.cpu, TRANSFORMING, 42) }
+    f.frame[6] = 0
+    f.frame[7] = if boss { 108 } else { 0 }
+    f.frame[9] = if round >= 3 { 1 } else { 0 }
+    f.frame[11] = health.to_u8()
+    publish(mut f)
+}
+
+priv type Lift = i32 where self >= 0 && self <= 30
+
+priv fn height(p: Fighter) -> i32 {
+    if p.action == JUMPING { return 120 * (30 - p.ticks) * p.ticks / 900 }
+    if p.action == HOVER_CHARGING { return 24 * std.num.min(14, 30 - p.ticks) / 14 }
+    if p.action == HOVER_FIRING { return 24 }
+    if p.action == LANDING { return 24 * p.ticks / 16 }
+    0
+}
+
+priv fn publish(mut f: Fight) {
+    f.frame[0] = f.player.x.to_u8()
+    f.frame[1] = f.player.health.to_u8()
+    f.frame[2] = f.player.action.to_u8()
+    f.frame[3] = f.cpu.x.to_u8()
+    f.frame[4] = f.cpu.health.to_u8()
+    f.frame[5] = f.cpu.action.to_u8()
+    f.frame[8] = Lift(height(f.cpu)).to_u8()
+    f.frame[10] = if f.cpu.action == TRANSFORMING {
+        (100 - f.cpu.ticks * 100 / 42).to_u8()
+    } else if f.round >= 4 { 100 } else { 0 }
+}
+
+priv fn advance(mut p: Fighter, input: i32, speed: f64, windup: i32) {
+    if p.ticks > 0 {
+        p.ticks -= 1
+        if p.ticks > 0 { return }
+        if p.action == WINDUP { return start(mut p, STRIKE, 3) }
+        if p.action == STRIKE { return start(mut p, RECOVERING, 19) }
+        if p.action == LASER_CHARGING { return start(mut p, LASER_FIRING, 10) }
+        if p.action == LASER_FIRING { return start(mut p, RECOVERING, 27) }
+        if p.action == HOVER_CHARGING { return start(mut p, HOVER_FIRING, 10) }
+        if p.action == HOVER_FIRING { return start(mut p, LANDING, 16) }
+        if p.action == LANDING { return start(mut p, RECOVERING, 11) }
+        if p.action == JUMPING { return start(mut p, RECOVERING, 14) }
+        if p.action == TELEPORT_CHARGING || p.action == RETREATING {
+            return start(mut p, ARRIVING, 18)
+        }
+    }
+    if (input & GUARD) != 0 { return start(mut p, BLOCKING, 0) }
+    if (input & PUNCH) != 0 { return start(mut p, WINDUP, windup) }
+    if input == LASER { return start(mut p, LASER_CHARGING, 30) }
+    if input == HOVER { return start(mut p, HOVER_CHARGING, 30) }
+    if input == JUMP { return start(mut p, JUMPING, 30) }
+    if input == TELEPORT { return start(mut p, TELEPORT_CHARGING, 20) }
+    if input == RETREAT { return start(mut p, RETREATING, 5) }
+    p.action = READY
+    if input == LEFT { p.x = std.num.max(30.0, p.x - speed) }
+    if input == RIGHT { p.x = std.num.min(226.0, p.x + speed) }
+}
+
+priv fn hit(mut p: Fighter, damage: i32) {
+    if p.action == BLOCKING {
+        p.health = std.num.max(0, p.health - 2)
+        return
+    }
+    p.health = std.num.max(0, p.health - damage)
+    start(mut p, STAGGERED, 13)
+}
+
+priv fn decide(mut f: Fight) -> i32 {
+    if f.cpu.ticks > 0 { return 0 }
+    let distance = f.cpu.x - f.player.x
+    let winding = f.player.action == WINDUP
+    if f.round >= 3 && distance <= 38.0 && winding {
+        if f.jump_wait == 0 {
+            f.jump_wait = 150
+            return JUMP
+        }
+        if f.teleport_wait == 0 && f.player.x + 38.0 < 226.0 && f.player.ticks > 5 {
+            f.teleport_wait = 210
+            return RETREAT
+        }
+    }
+    f.wait = std.num.max(0, f.wait - 1)
+    let rapid = f.round >= 8
+    if f.round >= 4 && distance <= 108.0 && f.laser_wait == 0 && (distance > 38.0 || rapid) {
+        f.laser_wait = if rapid { 88 } else { 180 }
+        let airborne = if rapid { f.airborne == 1 } else { f.round >= 6 }
+        if rapid { f.airborne = 1 - f.airborne }
+        return if airborne { HOVER } else { LASER }
+    }
+    if f.round >= 3 && distance >= 62.0 && f.teleport_wait == 0 {
+        f.teleport_wait = 210
+        return TELEPORT
+    }
+    if distance <= 38.0 {
+        if f.cpu.action == BLOCKING && (winding || f.player.action == STRIKE) { return GUARD }
+        if winding {
+            if f.wait == 0 && f.player.ticks == 5 && random_below(mut f, 100) < f.guard_chance {
+                return GUARD
+            }
+            return 0
+        }
+    }
+    if distance <= 34.0 || (distance <= 38.0 && f.player.action == RECOVERING) {
+        if f.wait > 0 { return 0 }
+        let jitter = random_below(mut f, 15)
+        f.wait = f.delay + jitter
+        return PUNCH
+    }
+    LEFT
+}
+
+@export("step")
+pub fn step(mut f: Fight, input: i32) {
+    if f.frame[6] != 0 { return }
+    let speed = f.speed
+    let windup = f.windup
+    if f.cpu.action == TRANSFORMING {
+        advance(mut f.cpu, 0, speed, windup)
+        publish(mut f)
+        return
+    }
+    f.laser_wait = std.num.max(0, f.laser_wait - 1)
+    f.jump_wait = std.num.max(0, f.jump_wait - 1)
+    f.teleport_wait = std.num.max(0, f.teleport_wait - 1)
+    let choice = decide(mut f)
+    let counter = choice == PUNCH && f.player.action == RECOVERING
+    let retreat = f.cpu.action == RETREATING
+    advance(mut f.player, input & 15, 1.45, 9)
+    advance(mut f.cpu, choice, speed, if counter { std.num.max(7, windup - 4) } else { windup })
+    if f.cpu.action == ARRIVING && f.cpu.ticks == 18 {
+        let offset: f64 = if retreat { 74.0 } else { 32.0 }
+        f.cpu.x = std.num.min(226.0, f.player.x + offset)
+    }
+    let half: f64 = if f.round >= 4 { 15.0 } else { 12.0 }
+    if f.cpu.x - f.player.x < half * 2.0 {
+        let center = std.num.clamp((f.player.x + f.cpu.x) / 2.0, 30.0 + half, 226.0 - half)
+        f.player.x = center - half
+        f.cpu.x = center + half
+    }
+    if f.cpu.x - f.player.x <= 38.0 {
+        let cpu_hit = f.cpu.action == STRIKE && f.cpu.ticks == 3
+        if f.player.action == STRIKE && f.player.ticks == 3 && height(f.cpu) < 12 {
+            hit(mut f.cpu, 17)
+        }
+        if cpu_hit { hit(mut f.player, f.damage) }
+    }
+    if (f.cpu.action == LASER_FIRING || f.cpu.action == HOVER_FIRING) &&
+        f.cpu.ticks == 10 && f.cpu.x - f.player.x <= 108.0 {
+        hit(mut f.player, 24)
+    }
+    if f.player.health == 0 { f.frame[6] = 2 }
+    if f.cpu.health == 0 { f.frame[6] = if f.player.health == 0 { 3 } else { 1 } }
+    publish(mut f)
+}

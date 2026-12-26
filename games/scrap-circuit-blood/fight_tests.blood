@@ -1,0 +1,29 @@
+namespace scrap
+
+test "jump and hover stay in reach of the animation frames" {
+    for i in 0..31 {
+        let p = Fighter { x: 70.0, health: 100, action: JUMPING, ticks: i.to_i32() }
+        assert height(p) == 120 * (30 - p.ticks) * p.ticks / 900
+        p.action = HOVER_CHARGING
+        assert height(p) <= 24
+        if p.ticks <= 16 {
+            p.action = LANDING
+            assert height(p) == 24 * p.ticks / 16
+        }
+    }
+}
+
+test "guard beats punch and cancels movement for every input mask" {
+    for i in 0..16 {
+        let p = Fighter { x: 70.0, health: 100 }
+        advance(mut p, i.to_i32(), 1.45, 9)
+        if (i & 8) != 0 {
+            assert p.action == BLOCKING
+            assert p.x == 70.0
+        } else if (i & 4) != 0 {
+            assert p.action == WINDUP
+            assert p.ticks == 9
+        }
+        assert p.x >= 30.0 && p.x <= 226.0
+    }
+}

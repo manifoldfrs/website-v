@@ -117,8 +117,22 @@ function tick(time) {
 }
 
 async function loadGame() {
-  const response = await fetch("./fight.wasm")
+  const useGo = new URLSearchParams(location.search).get("engine") === "go"
+  const response = await fetch(useGo ? "./fight.wasm" : "./blood.wasm")
+
   if (!response.ok) throw new Error("Fight rules could not be loaded")
+
+  if (!useGo) {
+    const [{ attachBlood }, { instance }] = await Promise.all([
+      import("./blood.mjs"),
+      WebAssembly.instantiateStreaming(response),
+    ])
+
+    attachBlood(instance)
+
+    return
+  }
+
   const binary = await response.arrayBuffer()
   if (!window.Go) await import("./wasm_exec.js")
   const go = new window.Go()
