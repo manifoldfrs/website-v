@@ -104,6 +104,40 @@ h1 { margin: 0; font-size: 62px; font-weight: 400; line-height: 1.15; letter-spa
 .prose em { font-style: italic; }
 .prose a { text-decoration: underline; text-decoration-color: rgba(255, 180, 84, .45); text-decoration-thickness: 1px; text-underline-offset: 4px; }
 .prose a:is(:hover, :focus-visible) { color: var(--foreground); text-decoration-color: var(--link); text-decoration-thickness: 2px; }
+.prose a.blood-link {
+  position: relative;
+  display: inline-block;
+  line-height: 1.1;
+  color: #ff6269;
+  text-decoration: none;
+  border-bottom: 1px solid currentColor;
+}
+.prose a.blood-link:is(:hover, :focus-visible) { color: #ff959a; }
+
+.blood-link::before, .blood-link::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  top: 100%;
+  left: 18%;
+  width: .31em;
+  height: .5em;
+  border-radius: 50% 50% 65% 65% / 85% 85% 40% 40%;
+  background: linear-gradient(#ff6269, #bd1029);
+  transform-origin: top;
+  opacity: 0;
+  animation: blood-drip 1.9s .3s 2 both;
+}
+.blood-link::after { left: 71%; width: .23em; animation-delay: .95s; }
+.blood-link:is(:hover, :focus-visible)::before,
+.blood-link:is(:hover, :focus-visible)::after { animation-iteration-count: infinite; }
+@keyframes blood-drip {
+  0%, 15% { opacity: 0; transform: scale(.6, 0); }
+  30% { opacity: 1; transform: scale(1, .6); }
+  64% { opacity: 1; transform: scale(.9, 1.65); animation-timing-function: ease-in; }
+  78% { opacity: 1; transform: translateY(.75em) scale(1, .85); }
+  100% { opacity: 0; transform: translateY(1.9em) scale(.65); }
+}
 .prose blockquote { margin: 0 0 38px; padding: 2px 0 2px 22px; border-left: 1px solid #3a3835; color: var(--muted-foreground); font: 12px/1.8 var(--mono); }
 .prose blockquote p { margin: 0; }
 .prose ul, .prose ol { margin: 0 0 1.5em; padding-left: 1.4em; }

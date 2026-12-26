@@ -1,61 +1,46 @@
-# Music player + visualizer scripts
+# Website scripts
 
-Run these commands from the repository root with Node.js 24. The audio scripts require `ffmpeg`.
+Run these commands from the repo root with Node.js 24.
 
-## Playlist track list — `fetch-tracks.ts`
+## Rebuild Scrap Circuit
 
-Spotify returns 403 on playlist items for new apps (even with a user token), so the
-track list is read from Spotify's **public embed page** and committed as static data
-(`src/lib/spotify/tracks.json`). No credentials, no login. Re-run after editing the
-playlist:
+| What changed? | Command |
+| --- | --- |
+| Blood fight rules, the version players see | `bash games/scrap-circuit/blood/build.sh` |
+| Go fight rules, used for comparison | `bash scripts/build-scrap-circuit.sh` |
+| Either version, after building both | `node games/scrap-circuit/compare.mjs` |
 
-```bash
-node scripts/fetch-tracks.ts
+The website rebuilds Go when you run `pnpm run dev` or `pnpm run build`. If you edit Blood, rebuild it yourself and include `public/games/scrap-circuit/blood.wasm` with the source change. See the [game guide](../games/scrap-circuit/README.md) for setup and a practice edit.
+
+## Write a post
+
+```sh
+pnpm run new-post "A weekend project" weekend-project
 ```
 
-It writes `tracks.json`; the dev server hot-reloads it. (The parser depends on
-Spotify's embed markup — if it ever changes, the script will say so.)
+This creates `src/content/posts/weekend-project.md`. The script stops if the file already exists.
 
----
+To preview an announcement without posting to X, use `DRY_RUN=1`:
 
-# Music visualizer — waveform precompute
-
-The player streams from Spotify (DRM, so the browser can't read the audio).
-To get *real* synced waves for a full song, we analyze the audio **offline** and
-ship only the derived numbers. The runtime reads `public/waveforms/<trackId>.json`
-and renders it synced to Spotify's reported playback position. Tracks without a
-JSON fall back to procedural waves automatically (and previews always do).
-
-## 1. Get the audio (macOS)
-
-Spotify Premium downloads are DRM-encrypted, not usable files. Capture the
-**decoded** audio once via a virtual loopback device:
-
-```bash
-brew install blackhole-2ch ffmpeg
+```sh
+DRY_RUN=1 node scripts/post-to-x.ts src/content/posts/slop-bots.md
 ```
 
-- In **Audio MIDI Setup**, create a *Multi-Output Device* = your speakers + BlackHole
-  (so you still hear it), and select it as system output.
-- Find BlackHole's input index, then record while you play the song **from 0:00**:
+The [GitHub workflow](../.github/workflows/post-to-x.yml) handles announcements. Add `announceOnX: false` to the top of a post alongside its title and date to skip the automatic announcement.
 
-```bash
-ffmpeg -f avfoundation -list_devices true -i ""          # find the ":N" index for BlackHole
-ffmpeg -f avfoundation -i ":N" -t 240 public/_raw/song.wav
+## Change a side of the record
+
+Install `ffmpeg` first. Use audio you have permission to publish. Run only the command for the side you want to replace.
+
+```sh
+node scripts/vinyl-lathe.mjs "path/to/side-a.mp3"
+node scripts/vinyl-lathe.mjs --side-b "path/to/side-b.mp3"
 ```
 
-(Audacity/QuickTime work too — pick BlackHole as the input.) If you already own the
-track elsewhere (purchased MP3, CD rip), use that file and skip recording.
+Side A goes in `public/vinyl/assets/`. Side B goes in `public/vinyl/assets/side-b/`. Update the title, artist, and cover in [records.js](../public/vinyl/src/records.js).
 
-> Personal use only: you're shipping derived numbers, not the audio. Don't commit
-> or redistribute the recordings. `public/_raw/` is a scratch dir — keep it gitignored.
+`pnpm run start` runs [package-vinyl.mjs](package-vinyl.mjs) before starting Wrangler. It splits large audio files in `out/` into pieces of at most 25 MiB. The originals in `public/` stay intact.
 
-## 2. Analyze
+## Older Spotify scripts
 
-```bash
-node scripts/analyze-track.ts public/_raw/song.wav <spotify-track-id-or-url>
-```
-
-Writes `public/waveforms/<trackId>.json` (32 bins, 30 fps, ~50–100 KB). Leading
-silence is trimmed so frame 0 lines up with the song's start. Repeat per song —
-do your favorites first.
+The current turntable doesn't use these files. [fetch-tracks.ts](fetch-tracks.ts) saves playlist details to `src/lib/spotify/tracks.json`. [analyze-track.ts](analyze-track.ts) reads a local audio file and writes waveform data to `public/waveforms/`.
