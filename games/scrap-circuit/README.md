@@ -1,6 +1,6 @@
 # Scrap Circuit in Blood
 
-The game loads [blood.wasm](../../public/games/scrap-circuit/blood.wasm) by default. Open the game URL with `?engine=go` to run the [Go reference](../scrap-circuit/fight.go). The selector belongs on the iframe URL. The blog page does not forward query parameters.
+The game loads [blood.wasm](../../public/games/scrap-circuit/blood.wasm) by default. Open the game URL with `?engine=go` to run the [Go reference](go/fight.go). The selector belongs on the iframe URL. The blog page does not forward query parameters.
 
 ## Run and change the game
 
@@ -17,15 +17,16 @@ curl -fLsS "https://github.com/anomalyco/blood/releases/download/v0.0.23/$archiv
 echo "f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355  $tools/$archive" | shasum -a 256 -c - && tar -xzf "$tools/$archive" -C "$tools"
 export PATH="$tools:$PATH"
 bash scripts/build-scrap-circuit.sh
-cd games/scrap-circuit-blood
+cd games/scrap-circuit/blood
 bash build.sh
 blood test
 blood check
 blood lint
+cd ..
 node compare.mjs
 ```
 
-Try changing `1.45` in `step` to `1.46`. Run `bash build.sh` and reload the game. `node compare.mjs` reports the first differing seed, round, tick, input, byte index and both frames. Restore `1.45` and rebuild before shipping. Include the new Wasm file with each source change.
+Try changing `1.45` in [Blood's `step`](blood/fight.blood) to `1.46`. From `games/scrap-circuit`, run `bash blood/build.sh` and reload the game. `node compare.mjs` reports the first differing seed, round, tick, input, byte index and both frames. Restore `1.45` and rebuild before shipping. Include the new Wasm file with each source change.
 
 `node browser.mjs` starts a loopback test server. Open [the comparison](http://127.0.0.1:4176/) in Chrome. It runs both games in separate frames with the same seed and keyboard events. The page compares canvas pixels encoded as PNG and visible text at each simulated frame. Stop the server with Ctrl+C.
 
@@ -33,7 +34,7 @@ Try changing `1.45` in `step` to `1.46`. Run `bash build.sh` and reload the game
 
 [arena.js](../../public/games/scrap-circuit/arena.js) swaps left and right for the mirrored stage, batches input at 60 Hz and calls `stepScrapCircuit(input, frame)`. The same code handles the buttons, drawing, round increments, retries and restarts for both engines.
 
-| [Go](../scrap-circuit/fight.go) | [Blood](fight.blood) |
+| [Go](go/fight.go) | [Blood](blood/fight.blood) |
 | --- | --- |
 | `player.advance(input&(left\|right\|punch\|guard), 1.45, 9)` | `advance(mut f.player, input & 15, 1.45, 9)` |
 | `cpu.hit(17)` | `hit(mut f.cpu, 17)` |
@@ -44,7 +45,7 @@ The low four bits are left, right, punch and guard. `mut` grants the function ex
 
 Round 3 adds jump and teleport. Round 4 freezes combat for the 42-tick transformation. Round 6 adds hover fire. Round 8 alternates ground and air attacks. The AI draws random numbers only at a guard decision or when scheduling a punch. Drawing early changes later decisions even if the current frame looks right.
 
-Go supplies `math/rand`. Blood reproduces its 607-word generator, including rejection sampling and wrapping arithmetic. [cooked.mjs](cooked.mjs) extracts the seed constants from the installed Go source at build time. See the [Go license](../../public/games/scrap-circuit/GO-LICENSE.txt). The generated table is the main maintenance cost of exact replay.
+Go supplies `math/rand`. Blood reproduces its 607-word generator, including rejection sampling and wrapping arithmetic. [cooked.mjs](blood/cooked.mjs) extracts the seed constants from the installed Go source at build time. See the [Go license](../../public/games/scrap-circuit/GO-LICENSE.txt). The generated table is the main maintenance cost of exact replay.
 
 ## Where the bytes live
 

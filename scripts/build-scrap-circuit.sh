@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd "$(dirname "$0")/../games/scrap-circuit"
-assets="../../public/games/scrap-circuit"
+cd "$(dirname "$0")/../games/scrap-circuit/go"
+assets="../../../public/games/scrap-circuit"
 go_bin=go
 
 if [[ "${VERCEL:-}" == "1" ]]; then

@@ -8,4 +8,4 @@ esac
 export BLOOD_CC="${BLOOD_CC:-/opt/homebrew/opt/llvm@22/bin/clang}"
 export BLOOD_WASM_LD="${BLOOD_WASM_LD:-/opt/homebrew/opt/lld@22/bin/wasm-ld}"
 node cooked.mjs
-blood build scrap --target wasm32 --emit cdylib -o ../../public/games/scrap-circuit/blood.wasm
+blood build scrap --target wasm32 --emit cdylib -o ../../../public/games/scrap-circuit/blood.wasm

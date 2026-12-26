@@ -73,15 +73,14 @@ async function simulate(engine) {
 function build(engine) {
   const dir = mkdtempSync(join(tmpdir(), "scrap-"))
   const go = engine === "go"
-  const src = go ? "../scrap-circuit/" : "./"
   const names = go ? ["go.mod", "fight.go", "main_js.go"] : ["package.blood", "fight.blood", "build.sh", "cooked.mjs"]
-  const cwd = join(dir, "games", "src")
+  const cwd = join(dir, "games", "scrap-circuit", engine)
   const output = join(dir, "public/games/scrap-circuit")
   mkdirSync(cwd, { recursive: true })
   mkdirSync(output, { recursive: true })
 
   try {
-    for (const name of names) copyFileSync(src + name, join(cwd, name))
+    for (const name of names) copyFileSync(join(engine, name), join(cwd, name))
     const env = { ...process.env, GOCACHE: join(dir, "go-cache"), BLOOD_DB: join(dir, "store") }
 
     function compile() {

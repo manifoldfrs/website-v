@@ -94,6 +94,7 @@
 - Validate input server-side for any public endpoint before side effects.
 
 ## Git and Change Hygiene
+- For this personal website, the user authorizes committing requested changes and pushing them to `origin/master` after verification unless they say otherwise. Leave unrelated work out of the commit.
 - Do not run destructive VCS resets or checkouts unless explicitly requested.
 - Avoid reverting unrelated changes from prior contributors/workstreams.
 - Keep edits scoped to intent.
