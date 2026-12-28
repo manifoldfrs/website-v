@@ -1,0 +1,86 @@
+namespace vinyl
+
+@repr(C)
+pub struct Trace {
+    priv weights: [f64; 256],
+    priv source: [f32; 1135],
+    priv cap: [f32; 601],
+    priv output: [f32; 2048],
+    priv fine: [f32; 8832],
+}
+
+@export("trace_size")
+pub fn trace_size() -> u32 { std.mem.size_of<Trace>().to_u32() }
+
+priv fn roll(fine: [f32], center: u64, cap: [f32], radius: u64) -> f32 {
+    let best: f64 = -1.0
+    let peak: u64 = 0
+    let base = center - radius
+    for i in 0..(2 * radius + 1) {
+        let value = fine[base + i].to_f64() + cap[i].to_f64()
+        if value > best {
+            best = value
+            peak = i
+        }
+    }
+    if peak > 0 && peak < 2 * radius {
+        let left = fine[base + peak - 1].to_f64() + cap[peak - 1].to_f64()
+        let right = fine[base + peak + 1].to_f64() + cap[peak + 1].to_f64()
+        let curvature = left - 2.0 * best + right
+        if curvature < 0.0 {
+            best -= 0.125 * (right - left) * (right - left) / curvature
+        }
+    }
+    best.to_f32()
+}
+
+@export("trace")
+pub fn trace(mut block: Trace, width: u32) {
+    let radius = width.to_u64()
+    let margin = (radius + 7) / 8 + 2
+    for i in 0..(1024 + 2 * margin) {
+        for pair in 0..4 {
+            let sum = std.simd.f64x2.splat(0.0)
+            for tap in 0..32 {
+                let weight = std.simd.f64x2.load_slice(block.weights, pair * 64 + 2 * tap)
+                let sample = std.simd.f64x2.splat(block.source[i + tap].to_f64())
+                sum = sum.add(weight.mul(sample))
+            }
+            let offset = 8 * i + 2 * pair
+            block.fine[offset] = sum.lane(0).to_f32()
+            block.fine[offset + 1] = sum.lane(1).to_f32()
+        }
+    }
+    for i in 0..2048 {
+        block.output[i] = roll(block.fine, margin * 8 + i * 4, block.cap, radius)
+    }
+}
+
+@repr(C)
+pub struct Scatter {
+    priv inner: [f32; 16385],
+    priv outer: [f32; 16385],
+    priv energy: [f32; 512],
+    priv pixels: [u8; 512],
+}
+
+@export("scatter_size")
+pub fn scatter_size() -> u32 { std.mem.size_of<Scatter>().to_u32() }
+
+@export("scatter")
+pub fn scatter(mut row: Scatter, count: u32, start: f64, per: f64, spacing: f64, finish: u32) {
+    for i in 0..count.to_u64() {
+        let inner = row.inner[i + 1].to_f64() - row.inner[i].to_f64()
+        let outer = row.outer[i + 1].to_f64() - row.outer[i].to_f64()
+        let delta = inner - outer
+        let col = ((start + i.to_f64()) / per).to_u64()
+        row.energy[col] = (row.energy[col].to_f64() + delta * delta).to_f32()
+    }
+    if finish == 0 { return }
+    for i in 0..512 {
+        let slope = std.f64.sqrt(row.energy[i].to_f64() / per) / spacing
+        let light = 255.0 * std.f64.sqrt(slope / 0.6)
+        row.pixels[i] = std.num.min(255.0, light + 0.5).to_u8()
+        row.energy[i] = 0.0
+    }
+}

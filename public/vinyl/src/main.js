@@ -4,6 +4,7 @@ import { TAU, onePole, rng } from './dsp.js';
 import { FIRE } from './shaders.js';
 import { RECORDS } from './records.js';
 import { press, makeVis } from './press.js';
+import { makeBloodVis } from './blood.js';
 import { PIVOT_X, PIVOT_Y, ALPHA_REST, R_DISC, R_LABEL, R_LEADIN, W33, alphaForRadius, stylusXY } from './geometry.js';
 
 const $ = (id) => document.getElementById(id);
@@ -36,6 +37,18 @@ const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let ctx = null, node = null, drag = null, analyser = null, levelBuf = null, room = null;
 // ?og renders just the deck on black, with no interface and no audio: it is how og.png (the share image) is made
 const OG = new URLSearchParams(location.search).has('og');
+const tryBlood = !OG && new URLSearchParams(location.search).get('vinyl') === 'blood';
+const groove = tryBlood ? loadGroove() : null;
+async function loadGroove() {
+  try {
+    const response = await fetch(new URL('../groove.wasm', import.meta.url));
+    if (!response.ok) throw new Error(`Groove download failed: ${response.status}`);
+    return await WebAssembly.compileStreaming(response);
+  } catch (err) {
+    console.warn('Using JavaScript for the groove', err);
+    return null;
+  }
+}
 if (OG) document.documentElement.classList.add('og');
 let pick = 0;   // bumps each time a record is chosen, so an older, slower cut cannot land on top of a newer choice
 const send = (m, transfer) => { if (node) node.port.postMessage(m, transfer || []); };
@@ -128,7 +141,7 @@ async function loadPrecompiled(dir = ASSETS, me = pick, pressing = null) {     /
   if (h === window.__boot && man.walls !== 'record.flac') { h = fetchRecord(dir); man = await h.man; }
   if (me !== pick) return;
   S.load = busy(h);
-  const [audio, visData] = await Promise.all([h.audio, h.vis]);
+  const [audio, visData, module] = await Promise.all([h.audio, h.vis, pressing && groove]);
   if (me !== pick) return;                      // another record was chosen meanwhile
   if (audio.length < man.n || audio.sampleRate !== man.fs) throw new Error('precompiled record does not match its manifest');
   const unpack = (q) => {                       // 16-bit DPCM of the wall slope -> wall displacement (m)
@@ -141,7 +154,15 @@ async function loadPrecompiled(dir = ASSETS, me = pick, pressing = null) {     /
   // the pressing plant: roughness, dust, scratches and echo are seeded, so they are made here instead of downloaded
   press(rec, pressing?.cond ?? man.press.cond, pressing?.seed ?? man.press.seed);
   S.man = man; S.manDir = dir; S.load = null;
-  gotRecord(rec, pressing ? makeVis(rec) : { data: new Uint8Array(visData), cols: man.vis.cols, rows: man.vis.rows });
+  let vis = { data: new Uint8Array(visData), cols: man.vis.cols, rows: man.vis.rows };
+  if (pressing) {
+    try { vis = module ? makeBloodVis(module, rec) : makeVis(rec); }
+    catch (err) {
+      console.warn('Using JavaScript for the groove image', err);
+      vis = makeVis(rec);
+    }
+  }
+  gotRecord(rec, vis);
 }
 // Pressing again: a precompiled record is pressed here from the same cut (re-read from the browser cache);
 // one mastered in the browser goes back to the worker, which still has the tape.
@@ -161,10 +182,17 @@ function initAudio() {
   return audioInit ||= (async () => {
     ctx = new AudioContext({ latencyHint: 'interactive' });
     await ctx.audioWorklet.addModule(new URL('./worklet.js', import.meta.url));
-    node = new AudioWorkletNode(ctx, 'turntable', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+    const options = { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] };
+    const module = await groove;
+    if (module) {
+      try { node = new AudioWorkletNode(ctx, 'turntable', { ...options, processorOptions: { groove: module } }); }
+      catch (err) { console.warn('Using JavaScript for playback', err); }
+    }
+    node ??= new AudioWorkletNode(ctx, 'turntable', options);
     node.port.onmessage = ({ data: m }) => {
       if (m.t === 'tel') { S.tel = m; S.tRecv = performance.now(); if (m.view) S.view = m.view; S.cue = m.cueUp; }
       else if (m.t === 'ready') {
+        if (tryBlood) console.info('Vinyl groove reader:', m.blood ? 'Blood' : 'JavaScript');
         S.ready = true; pushParams(); send({ t: 'speed', rpm: S.rpm }); loadRecord(); start();
       } else if (m.t === 'log') console.warn(m.msg);
     };

@@ -19,8 +19,8 @@ function warmupRecord() {
 // Exercise every code path once, offline, so the JIT has compiled the integration loop before it
 // has to run in real time (otherwise the first needle drop / scratch / skip glitches). Kept short:
 // about 1.3 s of simulated audio.
-function warmup(fs) {
-  const rec = warmupRecord(), e = new Engine(fs), a = new Float32Array(128), b = new Float32Array(128);
+function warmup(e) {
+  const fs = e.fs, rec = warmupRecord(), a = new Float32Array(128), b = new Float32Array(128);
   const run = (secs) => { for (let i = 0; i < secs * fs / 128; i++) e.process(a, b, 128); };
   const drop = (r) => { e.al = alphaForRadius(r); e.zb = 0.3e-3; e.zcue = 0.3e-3; e.cueUp = false; e.hOn = false; e.auto = 0; };
   e.setRecord(rec); run(0.03);                                             // parked
@@ -37,15 +37,21 @@ function warmup(fs) {
 }
 
 class Turntable extends AudioWorkletProcessor {
-  constructor() {
+  constructor(options) {
     super();
-    try { warmup(sampleRate); } catch (err) { this.port.postMessage({ t: 'log', msg: 'warmup failed: ' + err }); }
-    this.e = new Engine(sampleRate);
+    const module = options.processorOptions?.groove;
+    try {
+      warmup(new Engine(sampleRate, module));
+      this.e = new Engine(sampleRate, module);
+    } catch (err) {
+      this.port.postMessage({ t: 'log', msg: 'warmup failed: ' + err });
+      this.e = new Engine(sampleRate);
+    }
     this.count = 0; this.view = false; this.tick = 0; this.busy = 0; this.frames = 0;
     this.now = globalThis.performance && performance.now ? () => performance.now() : () => Date.now();
     this.scratch = new Float32Array(128);
     this.port.onmessage = (ev) => this.onMsg(ev.data);
-    this.port.postMessage({ t: 'ready', os: this.e.OS, fs: sampleRate });
+    this.port.postMessage({ t: 'ready', os: this.e.OS, fs: sampleRate, blood: !!this.e.reader.blood });
   }
   onMsg(m) {
     const e = this.e;

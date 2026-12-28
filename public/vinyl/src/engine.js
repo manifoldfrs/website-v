@@ -18,12 +18,12 @@ export const STYLI = {
 const NT_PER = 32;
 
 export class Engine {
-  constructor(fs) {
+  constructor(fs, module) {
     this.s = new Float64Array(32);                          // hot state (see FIELDS below)
     this.fs = fs;
     this.OS = Math.max(2, Math.min(8, Math.ceil(340000 / fs)));
     this.fsF = fs * this.OS;
-    this.reader = new GrooveReader();
+    this.reader = new GrooveReader(module);
     this.rec = null;
     this.C = makePolyphase(DT, PH, 1, 7.5);                 // wall interpolation bank
     this.NT = NT_PER * this.OS;

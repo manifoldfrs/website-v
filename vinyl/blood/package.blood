@@ -1,0 +1,7 @@
+Package {
+    name: "vinyl"
+    src: "."
+    entry: "vinyl.trace"
+    caps: []
+    ffi: Ffi { symbols: ["trace", "trace_size", "scatter", "scatter_size"] }
+}

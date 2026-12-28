@@ -6,6 +6,7 @@
 // as fine as the cut, from an 8x band-limited reconstruction of the wall.
 import { TAU, makePolyphase } from './dsp.js';
 import { grooveRadius } from './geometry.js';
+import { createTrace } from './blood.js';
 
 const UP = 8, UT = 32, BS = 1024, SLOTS = 32, DB = 2 * BS;
 
@@ -40,14 +41,15 @@ function roll(fine, c, cap, M) {
 }
 
 export class GrooveReader {
-  constructor() {
+  constructor(module) {
     this.up = makePolyphase(UT, UP, 1, 9);
     this.rec = null;
     this.rScan = 18e-6;
     this.tag = new Int32Array(SLOTS).fill(-1);
     this.blk = Array.from({ length: SLOTS }, () => new Float32Array(2 * DB));
-    this.fine = new Float32Array((BS + 80) * UP);
-    this.cap = new Float32Array(601);
+    this.blood = module ? createTrace(module, this.up) : null;
+    this.fine = this.blood ? null : new Float32Array((BS + 80) * UP);
+    this.cap = this.blood ? this.blood.cap : new Float32Array(601);
     this.computed = 0;
   }
   setRecord(rec) { this.rec = rec; this.tag.fill(-1); }
@@ -75,6 +77,13 @@ export class GrooveReader {
     const cap = this.cap;
     for (let k = -M; k <= M; k++) cap[k + M] = Math.sqrt(Math.max(0, rs * rs - k * h * k * h)) - rs;
     const m = Math.ceil(M / UP) + 2, ia = i0 - m, cnt = BS + 2 * m;
+    if (this.blood) {
+      const start = ia - UT / 2 + 1, count = cnt + UT - 1;
+      this.blood.trace(rec.wallIn, n, start, count, M, out, 0);
+      this.blood.trace(rec.wallOut, n, start, count, M, out, DB);
+      this.computed++;
+      return;
+    }
     if (this.fine.length < cnt * UP) this.fine = new Float32Array(cnt * UP);
     const fine = this.fine;
     for (let wall = 0; wall < 2; wall++) {
