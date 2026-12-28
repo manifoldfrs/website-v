@@ -106,6 +106,14 @@ float plateAo(vec3 P) {
 void main() {
   vec3 N = normalize(vN), alb = uCol, em = uEmis; float rough = uRough, metal = uMetal, ao = 1.0, fade = 1.0;
   float ro = length(vO.xy), px = fwidth(vO.x) + fwidth(vO.y) + fwidth(vO.z);
+  if (uMode == 13) {
+    float grain = vO.x + vO.y * 0.07 + 0.003 * sin(vO.z * 29.0 + vO.y * 15.0 + vO.x * 60.0);
+    alb *= 0.94 + 0.14 * sin(grain * 540.0) + 0.09 * sin(grain * 1430.0);
+  }
+  if (uMode == 14) {
+    alb *= 0.9 + 0.1 * sin(ro * 1600.0) + 0.08 * hash(floor(vO.xy * 1200.0));
+    alb *= mix(0.45, 1.0, smoothstep(0.019, 0.046, ro));
+  }
   if (uMode == 7) {
     vec2 p = vO.xy - uKnob;
     if (N.z > 0.9) {

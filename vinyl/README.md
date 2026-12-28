@@ -4,6 +4,14 @@ Open [the Blood player](https://heyfar.is/?vinyl=blood) and power it on. The con
 
 The player stores two groove walls. A round needle bridges narrow dips, so the shape it follows differs from the shape cut into the record. Try switching between conical and micro-line tips. The wider tip smooths over more detail.
 
+## Try the speakers
+
+Drag the round knob above Start / Stop up or down, or use **Controls → Volume**. Both change the same gain. Hold either woofer to soften that channel's bass, then let go. The other speaker keeps playing.
+
+Both versions use [Blood's spring model](blood/speaker.blood) for the speakers. The [audio worklet](../public/vinyl/src/worklet.js) measures bass below roughly 150 Hz separately for each channel after volume. It sends the levels with the existing playback updates. The cones follow the strength of the bass over time, since a display can't show every vibration. The spring stiffens as the cone moves farther, and pressure increases damping. [The renderer](../public/vinyl/src/speakers.js) exaggerates travel to make it visible and moves the cabinet slightly in the opposite direction.
+
+If Wasm is unavailable, the cones follow the levels directly. The groove reader still defaults to JavaScript. Run `node --test vinyl/speakers.test.mjs` to check the worklet and compiled spring with a 60 Hz test signal at two sample rates.
+
 ## Follow one block
 
 1. [GrooveReader](../public/vinyl/src/groove.js) looks for 1,024 cut samples in its cache. On a miss it calculates the needle's circular profile at the current radius.

@@ -36,6 +36,38 @@ function warmup(e) {
   e.setMotor(false); e.setCue(true); run(0.05);
 }
 
+class Woofer {
+  constructor(rate) {
+    this.cutoff = 1 - Math.exp(-TAU * 150 / rate);
+    this.slew = 1 - Math.exp(-1 / (0.008 * rate));
+    this.low = this.pressure = this.energy = 0;
+    this.held = false;
+  }
+
+  process(channel, muted) {
+    if (muted) {
+      this.low = this.energy = 0;
+
+      return;
+    }
+
+    for (let i = 0; i < channel.length; i++) {
+      this.low += this.cutoff * (channel[i] - this.low);
+      this.pressure += this.slew * (Number(this.held) - this.pressure);
+      this.energy += this.low * this.low;
+
+      if (this.pressure > 1e-6) channel[i] -= 0.85 * this.pressure * this.low;
+    }
+  }
+
+  level(frames) {
+    const rms = Math.sqrt(this.energy / frames);
+    this.energy = 0;
+
+    return rms;
+  }
+}
+
 class Turntable extends AudioWorkletProcessor {
   constructor(options) {
     super();
@@ -50,12 +82,18 @@ class Turntable extends AudioWorkletProcessor {
     this.count = 0; this.view = false; this.tick = 0; this.busy = 0; this.frames = 0;
     this.now = globalThis.performance && performance.now ? () => performance.now() : () => Date.now();
     this.scratch = new Float32Array(128);
+    this.left = new Woofer(sampleRate);
+    this.right = new Woofer(sampleRate);
     this.port.onmessage = (ev) => this.onMsg(ev.data);
     this.port.postMessage({ t: 'ready', os: this.e.OS, fs: sampleRate, blood: !!this.e.reader.blood });
   }
   onMsg(m) {
     const e = this.e;
     switch (m.t) {
+      case 'woofer':
+        this.left.held = m.side === 'left';
+        this.right.held = m.side === 'right';
+        break;
       case 'record': e.setRecord(m.rec); this.recSeq = m.seq; break;   // echoed in telemetry (main.js drawStats)
       case 'set': e.set(m); break;
       case 'motor': e.setMotor(m.on); break;
@@ -73,11 +111,15 @@ class Turntable extends AudioWorkletProcessor {
     const out = outputs[0], L = out[0], R = out[1] || this.scratch;
     const t0 = this.now();
     this.e.process(L, R, L.length);
+    this.left.process(L, this.e.p.volume === 0);
+    this.right.process(R, this.e.p.volume === 0);
     this.busy += this.now() - t0; this.frames += L.length;
     this.count += L.length;
     if (this.count >= 768) {
-      this.count = 0;
       const tel = this.e.telemetry();
+      tel.left = this.left.level(this.count);
+      tel.right = this.right.level(this.count);
+      this.count = 0;
       tel.t = 'tel'; tel.recSeq = this.recSeq;
       if (this.frames >= sampleRate / 2) { this.load = this.busy / 1000 / (this.frames / sampleRate); this.busy = 0; this.frames = 0; }
       tel.load = this.load;

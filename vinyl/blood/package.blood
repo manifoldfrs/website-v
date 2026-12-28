@@ -3,5 +3,5 @@ Package {
     src: "."
     entry: "vinyl.trace"
     caps: []
-    ffi: Ffi { symbols: ["trace", "trace_size", "scatter", "scatter_size"] }
+    ffi: Ffi { symbols: ["trace", "trace_size", "scatter", "scatter_size", "speaker"] }
 }

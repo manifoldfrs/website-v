@@ -5,6 +5,7 @@ import { FIRE } from './shaders.js';
 import { RECORDS } from './records.js';
 import { press, makeVis } from './press.js';
 import { makeBloodVis } from './blood.js';
+import { Cones } from './speakers.js';
 import { PIVOT_X, PIVOT_Y, ALPHA_REST, R_DISC, R_LABEL, R_LEADIN, W33, alphaForRadius, stylusXY } from './geometry.js';
 
 const $ = (id) => document.getElementById(id);
@@ -23,7 +24,7 @@ const worker = { postMessage: (m, transfer) => { busy(); (masterWorker ||= start
 // The progress bar (index.html) shows window.__load: a download with got/total, or just "busy" when the size is unknown.
 const busy = (h = { got: 0, total: 0 }) => (window.__load = h);
 const idle = () => { if (window.__load) window.__load.done = true; };
-const AZ0 = -0.5, EL0 = 0.6;   // default camera
+const AZ0 = -0.16, EL0 = 0.57;   // default camera
 
 const FIRE_REST = 0.85;   // the fire's brightness when no music is playing
 
@@ -38,14 +39,20 @@ let ctx = null, node = null, drag = null, analyser = null, levelBuf = null, room
 // ?og renders just the deck on black, with no interface and no audio: it is how og.png (the share image) is made
 const OG = new URLSearchParams(location.search).has('og');
 const tryBlood = !OG && new URLSearchParams(location.search).get('vinyl') === 'blood';
-const groove = tryBlood ? loadGroove() : null;
+const cones = new Cones();
+const vinyl = OG ? null : loadGroove();
+const groove = tryBlood ? vinyl : null;
 async function loadGroove() {
   try {
     const response = await fetch(new URL('../groove.wasm', import.meta.url));
+
     if (!response.ok) throw new Error(`Groove download failed: ${response.status}`);
-    return await WebAssembly.compileStreaming(response);
+    const module = await WebAssembly.compileStreaming(response);
+    cones.step = new WebAssembly.Instance(module).exports.speaker;
+
+    return module;
   } catch (err) {
-    console.warn('Using JavaScript for the groove', err);
+    console.warn('Using JavaScript for vinyl', err);
     return null;
   }
 }
@@ -331,6 +338,11 @@ $('t-reset').addEventListener('click', () => {      // ease the camera back to w
 // Start / stop. Once the side has finished and the arm has gone home, starting plays it again from the top.
 const toggleMotor = () => { if (!S.motor && S.side === 'ended') play(); else setMotor(!S.motor); };
 const volume = $('p-volume');
+const hint = document.createElement('span');
+
+$('foot').append(hint);
+
+const volumeHint = () => `Volume ${Math.round(volume.value * 100)}%`;
 const deck = canvas.parentElement;
 function pressButton(key) {
   if (!S.started) return;
@@ -528,8 +540,15 @@ canvas.addEventListener('pointerdown', (e) => {
   // until it is powered on the scene can only be looked around; a tap that doesn't drag powers it on
   const plain = !photo && S.started && S.ready && e.button === 0 && !e.shiftKey && !e.altKey;
   const control = plain && renderer.controlAt(e.clientX, e.clientY);
-  if (control) {
+
+  if (control === 'left' || control === 'right') {
+    drag = { type: 'woofer', side: control };
+    send({ t: 'woofer', side: control });
+    hint.textContent = `${control === 'left' ? 'Left' : 'Right'} bass damped`;
+  } else if (control) {
     drag = { type: 'control', control, y: e.clientY, volume: +volume.value };
+
+    if (control === 'volume') hint.textContent = volumeHint();
   } else if (plain && pa && renderer.armDistance(pa, curAl()) < (e.pointerType === 'touch' ? 0.03 : 0.011)) {
     drag = { type: 'arm', off: curAl() - armAngle(pa) };
     send({ t: 'hand', on: true, al: curAl() });
@@ -543,13 +562,20 @@ canvas.addEventListener('pointermove', (e) => {
   if (touches.has(e.pointerId)) touches.set(e.pointerId, [e.clientX, e.clientY]);
 
   if (!drag) {
-    canvas.style.cursor = S.started && !deck.classList.contains('photo') && renderer.controlAt(e.clientX, e.clientY) ? 'pointer' : 'grab';
+    const target = S.started && !deck.classList.contains('photo') && renderer.controlAt(e.clientX, e.clientY);
+    canvas.style.cursor = target === 'volume' ? 'ns-resize' : target ? 'pointer' : 'grab';
+    hint.textContent = target === 'volume' ? `${volumeHint()} · Drag up or down`
+      : target === 'left' || target === 'right' ? 'Hold to damp bass' : '';
     return;
   }
+
+  if (drag.type === 'woofer') return;
+
   if (drag.type === 'control') {
     if (drag.control === 'volume') {
       volume.value = drag.volume + (drag.y - e.clientY) / 140;
       volume.dispatchEvent(new Event('input'));
+      hint.textContent = volumeHint();
     }
     return;
   }
@@ -573,6 +599,10 @@ canvas.addEventListener('pointermove', (e) => {
 });
 const release = (e) => {
   if (!drag) return;
+  hint.textContent = '';
+
+  if (drag.type === 'woofer') send({ t: 'woofer', side: null });
+
   if (drag.type === 'control' && e?.type === 'pointerup' && renderer.controlAt(e.clientX, e.clientY) === drag.control) {
     if (drag.control === 'meter') inspect('meter');
     else if (drag.control === 'start') $('b-start').click();
@@ -590,6 +620,14 @@ const release = (e) => {
   drag = null; canvas.style.cursor = 'grab';
 };
 for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, (e) => { touches.delete(e.pointerId); release(e); });
+
+canvas.addEventListener('pointerleave', () => { if (!drag) hint.textContent = ''; });
+
+canvas.addEventListener('lostpointercapture', (e) => {
+  if (touches.delete(e.pointerId)) release();
+});
+
+addEventListener('blur', () => { touches.clear(); release(); });
 // A tap on the scene powers on. It has to happen in `touchend` or `click`: iOS Safari does not accept
 // `pointerup` as a gesture that may start audio, and the context would stay suspended forever.
 for (const type of ['touchend', 'click']) canvas.addEventListener(type, () => {
@@ -668,11 +706,12 @@ function tick() {
     if (OG) renderer.draw({ thp: 2.2, al: alphaForRadius(0.108), zt: 0, zoom: 0, az: -0.5, el: 0.6, motor: true, rpm: 33.3333, bare: true, dist: 1.1, at: [0.021, -0.07, -0.093], vu: 0, warm: 1, fire: [...FIRE, 1], grain: 0, ...window.__og });   // deck high in the frame: X overlays the bottom
     else {
       const now = performance.now(), cam = cameraMotion(now);
+      cones.advance(now, S.started && now - S.tRecv < 200 ? t : null, drag?.side);
       animate();
       deck.classList.toggle('close-up', S.zoom > 0.25);
       renderer.draw({
         thp: t ? t.thp + t.wp * dt : 0, al: t ? t.al : ALPHA_REST, zt: t ? t.zb + t.ze : 5e-3, ze: t ? t.ze : 0, xi: t ? t.xi : 0,
-        focus: S.focus, volume: +volume.value, pressed: now < S.releaseAt ? S.pressed : null, wear: S.wear,
+        cones, focus: S.focus, volume: +volume.value, pressed: now < S.releaseAt ? S.pressed : null, wear: S.wear,
         motor: S.motor, rpm: S.rpm, zoom: S.zoom + cam.zoom, az: S.az + cam.az, el: Math.min(1.55, S.el + cam.el),
         vu: S.vu, warm: S.warm, fire: firelight(), grain: STILL ? 0 : Math.floor(now / 42),   // grain changes 24 times a second
       });

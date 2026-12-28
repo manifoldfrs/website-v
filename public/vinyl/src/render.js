@@ -4,6 +4,7 @@ import * as G from './gl-util.js';
 import { STD_VS, STD_FS, REC_VS, REC_FS, DEPTH_FS, POST_VS, BRIGHT_FS, BLUR_FS, FINAL_FS, KEY } from './shaders.js';
 import { TAU } from './dsp.js';
 import { drawLabel } from './label.js';
+import { drawSpeakers, speakerMeshes, wooferAt } from './speakers.js';
 import {
   ARM_LE, ARM_BETA, PIVOT_X, PIVOT_Y, ALPHA_REST, R_DISC, R_LOCK, R_LEADIN, GROOVE_W, thetaForRadius, stylusXY,
 } from './geometry.js';
@@ -71,6 +72,7 @@ export class Renderer {
     const [rx, ry] = [PIVOT_X + REST_PT[0] * Math.cos(ALPHA_REST) - REST_PT[1] * Math.sin(ALPHA_REST), PIVOT_Y + REST_PT[0] * Math.sin(ALPHA_REST) + REST_PT[1] * Math.cos(ALPHA_REST)];
     const restZ = PIVOT_H + REST_PT[2] + 0.005 * REST_PT[0] / ARM_LE - 0.0042;
     this.m = {
+      speakers: speakerMeshes(gl),
       floor: m(G.box(-60, -60, FLOOR_Z - 0.02, 60, 60, FLOOR_Z)),
       feet: m(G.merge(at(foot, -0.150, -0.155), at(foot, 0.235, -0.155), at(foot, -0.150, 0.155), at(foot, 0.235, 0.155))),
       body: m(G.rbox(-0.185, -0.19, 0.27, 0.19, -0.062, -0.030, 0.014, 0.002)),
@@ -208,8 +210,8 @@ export class Renderer {
     const target = st.focus === 'meter' ? [VU_PIVOT[0], -0.168, DECK_Z + 0.003]
       : st.focus === 'label' ? [0, 0, 0] : [sx, sy, 0];
     const aim = st.focus ? Math.min(1, zi / 0.90) : zi;
-    const at = st.at || [lerp(0.042, target[0], aim), target[1] * aim, lerp(-0.015, target[2], aim)];
-    const base = Math.max(0.95, 0.95 * lerp(1.25, 1.5, Math.min(1, Math.max(0, (asp - 0.6) / 0.6))) / asp);
+    const at = st.at || [lerp(0.028, target[0], aim), target[1] * aim, lerp(0.037, target[2], aim)];
+    const base = Math.max(1.08, 1.82 / asp);
     const close = st.focus ? (st.focus === 'label' ? 0.23 : 0.15) / Math.min(1, asp) : 0.06;
     const dist = st.dist || (z >= 0 ? lerp(base, close, z) : base * Math.exp(-0.9 * z)), ce = Math.cos(st.el);   // z < 0 pulls back
     const eye = [at[0] + dist * ce * Math.sin(st.az), at[1] - dist * ce * Math.cos(st.az), at[2] + dist * Math.sin(st.el)];
@@ -219,20 +221,30 @@ export class Renderer {
     return this.cam;
   }
 
+  ray(clientX, clientY) {
+    const cam = this.cam;
+    const b = this.canvas.getBoundingClientRect(), t = Math.tan(FOV / 2);
+    const nx = ((clientX - b.left) / b.width * 2 - 1) * t * cam.asp, ny = (1 - (clientY - b.top) / b.height * 2) * t;
+
+    return [0, 1, 2].map((i) => cam.fwd[i] + nx * cam.right[i] + ny * cam.up[i]);
+  }
+
   // world (x, y) on the horizontal plane at height z under a pointer position
   pick(clientX, clientY, z = 0) {
     const cam = this.cam; if (!cam) return null;
-    const b = this.canvas.getBoundingClientRect(), t = Math.tan(FOV / 2);
-    const nx = ((clientX - b.left) / b.width * 2 - 1) * t * cam.asp, ny = (1 - (clientY - b.top) / b.height * 2) * t;
-    const d = [0, 1, 2].map((i) => cam.fwd[i] + nx * cam.right[i] + ny * cam.up[i]);
+    const d = this.ray(clientX, clientY);
     if (d[2] >= -1e-6) return null;
     const k = (z - cam.eye[2]) / d[2];
     return [cam.eye[0] + k * d[0], cam.eye[1] + k * d[1]];
   }
 
   controlAt(x, y) {
+    const side = this.cam && wooferAt(this.cam.eye, this.ray(x, y));
+
+    if (side) return side;
     const knob = this.pick(x, y, -0.0045);
-    if (knob && Math.hypot(knob[0] - STROBE[0], knob[1] - STROBE[1]) < 0.019) return 'volume';
+
+    if (knob && Math.hypot(knob[0] - STROBE[0], knob[1] - STROBE[1]) < 0.024) return 'volume';
     const p = this.pick(x, y, DECK_Z + 0.003);
     if (!p) return null;
     const inside = ([x0, y0, x1, y1]) => p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1;
@@ -292,6 +304,7 @@ export class Renderer {
     items.push([m.vuBezel, I, [0.018, 0.018, 0.019], 0.4, 0.4, 0, off], [m.vuFace, I, [0.62, 0.5, 0.32], 0.55, 0, 6, glow(0.16 * lit * lit, [1.0, 0.62 * (0.5 + 0.5 * lit), 0.26 * lit])],   // a filament: redder while it is still coming on
       [m.needle, needleM, [0.012, 0.010, 0.009], 0.4, 0, 0, off]);
 
+    if (st.cones) drawSpeakers(items, m.speakers, st.cones);
     if (info) items.push([m.edge, discM, [0.008, 0.008, 0.008], 0.22, 0, 0, off]);
 
     // 1. shadow map from the key light

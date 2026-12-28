@@ -1,0 +1,10 @@
+namespace vinyl
+
+// The display follows the bass envelope. A stiffening spring limits travel near the rim.
+@export("speaker")
+pub fn speaker(position: f64, velocity: f64, bass: f64, held: u32, dt: f64) -> f64 {
+    let drive = if held == 1 { -0.35 } else { std.num.min(2.0, bass * 6.0) }
+    let damping = if held == 1 { 130.0 } else { 48.0 }
+    let spring = position * (1.0 + position * position)
+    velocity + dt * (3600.0 * (drive - spring) - damping * velocity)
+}
